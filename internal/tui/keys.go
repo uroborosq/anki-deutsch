@@ -123,12 +123,3 @@ func (m *Model) forwardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	return m, cmd
 }
-
-// moveScanCursor moves the suggestion cursor by delta, clamped to the list.
-func (m *Model) moveScanCursor(delta int) {
-	if len(m.suggestions) == 0 {
-		return
-	}
-
-	m.cursor = min(max(m.cursor+delta, 0), len(m.suggestions)-1)
-}

@@ -60,7 +60,7 @@ func (m *Model) buttons() []button {
 	case stateAddResult:
 		return []button{{id: "next", label: "Next word", act: actNextWord}}
 	case stateScanList:
-		return []button{m.applyButton(), btnBack}
+		return append(pageButtons(len(m.suggestions) > m.scanWindow()), m.applyButton(), btnBack)
 	case stateScanSummary:
 		return []button{{id: "menu", label: "Menu", act: actMenu}}
 	case stateAddLoading, stateAddSaving, stateScanLoading, stateApplyLoading:

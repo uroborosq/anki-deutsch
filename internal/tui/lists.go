@@ -71,6 +71,8 @@ func (m *Model) scroll(delta int) (tea.Model, tea.Cmd) {
 		moveListCursor(&m.deckList, delta)
 	case stateModePick:
 		moveListCursor(&m.modeList, delta)
+	case stateScanList:
+		m.moveScanCursor(delta)
 	default:
 	}
 
@@ -94,6 +96,10 @@ func (m *Model) page(dir int) {
 		l = &m.deckList
 	case stateModePick:
 		l = &m.modeList
+	case stateScanList:
+		m.moveScanCursor(dir * m.scanWindow())
+
+		return
 	default:
 		return
 	}

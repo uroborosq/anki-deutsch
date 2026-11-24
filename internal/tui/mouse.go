@@ -81,6 +81,11 @@ func (m *Model) hitTest(msg tea.MouseMsg) (target, bool) {
 		if i, ok := m.tappedRow(msg, zoneModeRow, start, end); ok {
 			return target{zone: zoneModeRow + strconv.Itoa(i), act: actSelect, before: func() { m.modeList.Select(i) }}, true
 		}
+	case stateScanList:
+		end := min(m.scanOffset+m.scanWindow(), len(m.suggestions))
+		if i, ok := m.tappedRow(msg, zoneScanRow, m.scanOffset, end); ok {
+			return target{zone: zoneScanRow + strconv.Itoa(i), act: actToggle, before: func() { m.cursor = i; m.clampScanOffset() }}, true
+		}
 	case stateAddEdit:
 		switch {
 		case m.zones.Get(zoneFieldFront).InBounds(msg):

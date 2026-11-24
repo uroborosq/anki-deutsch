@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/list"
@@ -9,6 +10,7 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	zone "github.com/lrstanley/bubblezone"
 
 	"anki/internal/deckbuilder"
@@ -97,6 +99,7 @@ type Model struct {
 	// scan/apply
 	suggestions []deckbuilder.Suggestion
 	cursor      int
+	scanOffset  int // first visible suggestion row
 	selected    map[int]bool
 	updated     int
 	skipped     int
@@ -379,6 +382,7 @@ func (m *Model) setSuggestions(suggestions []deckbuilder.Suggestion) {
 	}
 
 	m.cursor = 0
+	m.scanOffset = 0
 	m.state = stateScanList
 }
 
@@ -397,6 +401,8 @@ func (m *Model) setSize(w, h int) {
 	if tw := w - 4; tw > 0 {
 		m.editBack.SetWidth(tw)
 	}
+
+	m.clampScanOffset()
 
 	m.editBack.SetHeight(6)
 }
@@ -578,7 +584,11 @@ func (m *Model) viewScanList() string {
 		return b.String()
 	}
 
-	for i, s := range m.suggestions {
+	end := min(m.scanOffset+m.scanWindow(), len(m.suggestions))
+
+	for i := m.scanOffset; i < end; i++ {
+		s := m.suggestions[i]
+
 		cursor := "  "
 		if i == m.cursor {
 			cursor = m.styles.Selected.Render("▌ ")
@@ -598,7 +608,13 @@ func (m *Model) viewScanList() string {
 			detail = m.styles.Skipped.Render("skipped: " + s.Reason)
 		}
 
-		fmt.Fprintf(&b, "%s%s %s  %s\n", cursor, box, line, detail)
+		row := fmt.Sprintf("%s%s %s  %s", cursor, box, line, detail)
+		if m.width > 0 {
+			row = lipgloss.NewStyle().Width(m.width).Render(row)
+		}
+
+		b.WriteString(m.zones.Mark(zoneScanRow+strconv.Itoa(i), row))
+		b.WriteString("\n")
 	}
 
 	b.WriteString("\n")
