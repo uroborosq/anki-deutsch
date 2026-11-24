@@ -388,6 +388,11 @@ func (m *Model) setSuggestions(suggestions []deckbuilder.Suggestion) {
 }
 
 // setSize keeps the embedded components sized to the window.
+// editorChrome counts the rows of the editor besides the Back textarea and the
+// footer: the title, the deck line, a blank line, the Front label, the Front
+// input, a blank line, the Back label and the blank line before the footer.
+const editorChrome = 8
+
 func (m *Model) setSize(w, h int) {
 	m.width, m.height = w, h
 
@@ -405,21 +410,12 @@ func (m *Model) setSize(w, h int) {
 
 	m.clampScanOffset()
 
-	m.editBack.SetHeight(6)
-
 	if h > 0 {
-		m.editBack.SetHeight(clamp(h-editorChrome-m.editorFooterHeight(), 2, 6))
+		footer := lipgloss.Height(m.renderButtons(editButtons()))
+		m.editBack.SetHeight(clamp(h-editorChrome-footer, 2, 6))
+	} else {
+		m.editBack.SetHeight(6)
 	}
-}
-
-// editorFooterHeight is the height of the editor's Save/Cancel buttons.
-func (m *Model) editorFooterHeight() int {
-	saved := m.state
-	m.state = stateAddEdit
-	bs := m.buttons()
-	m.state = saved
-
-	return lipgloss.Height(m.renderButtons(bs))
 }
 
 func clamp(v, lo, hi int) int {
@@ -691,8 +687,3 @@ func firstArticle(text string) string {
 
 	return ""
 }
-
-// editorChrome counts the rows of the editor besides the Back textarea and the
-// footer: the title, the deck line, a blank line, the Front label, the Front
-// input, a blank line, the Back label and the blank line before the footer.
-const editorChrome = 8

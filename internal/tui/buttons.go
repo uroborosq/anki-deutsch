@@ -56,7 +56,7 @@ func (m *Model) buttons() []button {
 			btnCancel,
 		}
 	case stateAddEdit:
-		return []button{{id: "save", label: "Save", key: "^s", act: actSave}, btnCancel}
+		return editButtons()
 	case stateAddResult:
 		return []button{{id: "next", label: "Next word", act: actNextWord}}
 	case stateScanList:
@@ -67,6 +67,11 @@ func (m *Model) buttons() []button {
 	}
 
 	return nil
+}
+
+// editButtons are the editor's Save and Cancel buttons.
+func editButtons() []button {
+	return []button{{id: "save", label: "Save", key: "^s", act: actSave}, btnCancel}
 }
 
 // applyButton shows how many suggestions will be applied.
