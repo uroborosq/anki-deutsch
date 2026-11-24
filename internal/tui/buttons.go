@@ -35,11 +35,13 @@ func (m *Model) buttons() []button {
 	case stateDeckPick:
 		return append(pageButtons(m.deckList.Paginator.TotalPages > 1), btnQuit)
 	case stateModePick:
-		if m.hasDefaultDeck {
-			return []button{btnQuit}
+		// Unsized lists (height 0) report a bogus page count, so ignore them.
+		bs := pageButtons(m.height > 0 && m.modeList.Paginator.TotalPages > 1)
+		if !m.hasDefaultDeck {
+			bs = append(bs, btnBack)
 		}
 
-		return []button{btnBack, btnQuit}
+		return append(bs, btnQuit)
 	case stateAddInput:
 		return []button{
 			{id: "lookup", label: "Lookup", key: "⏎", act: actLookup},
@@ -73,9 +75,14 @@ func (m *Model) applyButton() button {
 	return button{id: "apply", label: label, key: "a", act: actApply}
 }
 
-// listFooterButtons is the tallest footer the deck/mode pickers can show. The
-// list height is sized against it so it never depends on the buttons it decides.
-func listFooterButtons() []button {
+// deckFooterButtons and modeFooterButtons are the tallest footers each picker
+// can show. A list is sized against its worst case so its height, which decides
+// paging, never depends on the buttons that paging decides.
+func deckFooterButtons() []button {
+	return []button{btnPrevPage, btnNextPage, btnQuit}
+}
+
+func modeFooterButtons() []button {
 	return []button{btnPrevPage, btnNextPage, btnBack, btnQuit}
 }
 
@@ -127,9 +134,9 @@ func (m *Model) resizeLists() {
 		return
 	}
 
-	footer := lipgloss.Height(m.renderButtons(listFooterButtons()))
-	listH := max(m.height-footer-1, 1)
+	deckFooter := lipgloss.Height(m.renderButtons(deckFooterButtons()))
+	modeFooter := lipgloss.Height(m.renderButtons(modeFooterButtons()))
 
-	m.deckList.SetSize(m.width, listH)
-	m.modeList.SetSize(m.width, listH)
+	m.deckList.SetSize(m.width, max(m.height-deckFooter-1, 1))
+	m.modeList.SetSize(m.width, max(m.height-modeFooter-1, 1))
 }

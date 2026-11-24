@@ -8,6 +8,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	zone "github.com/lrstanley/bubblezone"
 )
 
@@ -35,7 +36,10 @@ func (d zoneDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 	var b strings.Builder
 
 	d.DefaultDelegate.Render(&b, m, index, item)
-	_, _ = fmt.Fprint(w, d.zones.Mark(d.prefix+strconv.Itoa(index), b.String()))
+	// Pad to the list width: a multi-line zone is the rectangle ending at the
+	// last line's end, so the short description would shrink the tappable area.
+	row := lipgloss.NewStyle().Width(m.Width()).Render(b.String())
+	_, _ = fmt.Fprint(w, d.zones.Mark(d.prefix+strconv.Itoa(index), row))
 }
 
 // pageButtons returns the Prev/Next buttons when the content spans pages.
@@ -83,14 +87,21 @@ func moveListCursor(l *list.Model, delta int) {
 
 // page flips the active list one page back (dir < 0) or forward.
 func (m *Model) page(dir int) {
+	var l *list.Model
+
 	switch m.state {
 	case stateDeckPick:
-		if dir < 0 {
-			m.deckList.PrevPage()
-		} else {
-			m.deckList.NextPage()
-		}
+		l = &m.deckList
+	case stateModePick:
+		l = &m.modeList
 	default:
+		return
+	}
+
+	if dir < 0 {
+		l.PrevPage()
+	} else {
+		l.NextPage()
 	}
 }
 

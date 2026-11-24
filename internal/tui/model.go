@@ -134,6 +134,7 @@ func New(svc usecase.Service, defaultDeck string) *Model {
 	deckList.Title = "Pick a deck"
 	deckList.SetShowStatusBar(false)
 	deckList.SetShowHelp(false)
+	deckList.SetFilteringEnabled(false)
 	deckList.Styles.Title = st.Title
 
 	modeList := list.New([]list.Item{
