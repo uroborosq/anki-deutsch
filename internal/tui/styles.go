@@ -24,7 +24,8 @@ type Styles struct {
 	Selected    lipgloss.Style // selected list item
 	Item        lipgloss.Style // unselected list item
 	ActiveInput lipgloss.Style // focused text input frame
-	KeyHint     lipgloss.Style // key/binding hints in the footer
+	Button      lipgloss.Style // tappable footer button: rounded border + label
+	ButtonKey   lipgloss.Style // keyboard shortcut shown faintly inside a button
 	Faint       lipgloss.Style // de-emphasized helper text
 	Checkbox    lipgloss.Style // [x]/[ ] checkbox marker
 }
@@ -67,8 +68,14 @@ func DefaultStyles() Styles {
 			BorderStyle(lipgloss.RoundedBorder()).
 			BorderForeground(colPurple).
 			Padding(0, 1),
-		KeyHint: lipgloss.NewStyle().Foreground(colFaint).Bold(true),
-		Faint:   lipgloss.NewStyle().Foreground(colFaint),
+		Button: lipgloss.NewStyle().
+			BorderStyle(lipgloss.RoundedBorder()).
+			BorderForeground(colPurple).
+			Foreground(lipgloss.AdaptiveColor{Dark: "#D5D8E0", Light: "#3A3D45"}).
+			Bold(true).
+			Padding(0, 1),
+		ButtonKey: lipgloss.NewStyle().Foreground(colFaint),
+		Faint:     lipgloss.NewStyle().Foreground(colFaint),
 		Checkbox: lipgloss.NewStyle().
 			Foreground(colGreen).
 			Bold(true),

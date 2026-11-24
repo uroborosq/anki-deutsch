@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	zone "github.com/lrstanley/bubblezone"
 
 	"anki/internal/deckbuilder"
 	"anki/internal/deckbuilder/usecase"
@@ -58,6 +59,7 @@ func (i listItem) FilterValue() string { return i.title }
 type Model struct {
 	svc    Service
 	styles Styles
+	zones  *zone.Manager // records where tappable zones landed in the last View
 	state  state
 
 	width  int
@@ -140,6 +142,7 @@ func New(svc usecase.Service, defaultDeck string) *Model {
 	m := &Model{
 		svc:       svc,
 		styles:    st,
+		zones:     zone.New(),
 		input:     ti,
 		spinner:   sp,
 		deckList:  deckList,
@@ -372,10 +375,7 @@ func (m *Model) setSuggestions(suggestions []deckbuilder.Suggestion) {
 func (m *Model) setSize(w, h int) {
 	m.width, m.height = w, h
 
-	listH := max(h-4, 1)
-
-	m.deckList.SetSize(w, listH)
-	m.modeList.SetSize(w, listH)
+	m.resizeLists()
 
 	iw := w - 8
 	if iw > 0 {
@@ -390,13 +390,19 @@ func (m *Model) setSize(w, h int) {
 	m.editBack.SetHeight(6)
 }
 
-// View renders the active screen. All colors come from m.styles.
+// View renders the active screen and strips the zone markers, recording where
+// each tappable zone landed so mouse events can be hit-tested.
 func (m *Model) View() string {
+	return m.zones.Scan(m.render())
+}
+
+// render draws the active screen with zone markers still in place.
+func (m *Model) render() string {
 	switch m.state {
 	case stateDeckPick:
-		return m.viewWithError(m.deckList.View())
+		return m.viewWithError(m.deckList.View()) + "\n" + m.renderButtons(m.buttons())
 	case stateModePick:
-		return m.modeList.View()
+		return m.modeList.View() + "\n" + m.renderButtons(m.buttons())
 	case stateAddInput:
 		return m.viewAddInput()
 	case stateAddLoading:
@@ -442,7 +448,7 @@ func (m *Model) viewAddInput() string {
 	b.WriteString("\n\n")
 	b.WriteString(m.styles.ActiveInput.Render(m.input.View()))
 	b.WriteString("\n\n")
-	b.WriteString(m.hints("enter", "add", "ctrl+e", "manual", "ctrl+u", "clear", "esc", "back", "ctrl+c", "quit"))
+	b.WriteString(m.renderButtons(m.buttons()))
 
 	return b.String()
 }
@@ -478,7 +484,7 @@ func (m *Model) viewAddPreview() string {
 	}
 
 	b.WriteString("\n")
-	b.WriteString(m.hints("enter", "add", "e", "edit", "esc", "cancel", "ctrl+c", "quit"))
+	b.WriteString(m.renderButtons(m.buttons()))
 
 	return b.String()
 }
@@ -501,7 +507,7 @@ func (m *Model) viewAddEdit() string {
 	b.WriteString(m.editBack.View())
 	b.WriteString("\n\n")
 
-	b.WriteString(m.hints("tab", "switch field", "ctrl+s", "save", "esc", "cancel"))
+	b.WriteString(m.renderButtons(m.buttons()))
 
 	return b.String()
 }
@@ -527,7 +533,7 @@ func (m *Model) viewAddResult() string {
 	}
 
 	b.WriteString("\n\n")
-	b.WriteString(m.hints("any key", "add another", "ctrl+c", "quit"))
+	b.WriteString(m.renderButtons(m.buttons()))
 
 	return b.String()
 }
@@ -540,7 +546,7 @@ func (m *Model) viewScanList() string {
 	if len(m.suggestions) == 0 {
 		b.WriteString(m.styles.Faint.Render("nothing to fill — every note is complete."))
 		b.WriteString("\n\n")
-		b.WriteString(m.hints("esc", "back", "ctrl+c", "quit"))
+		b.WriteString(m.renderButtons(m.buttons()))
 
 		return b.String()
 	}
@@ -569,7 +575,7 @@ func (m *Model) viewScanList() string {
 	}
 
 	b.WriteString("\n")
-	b.WriteString(m.hints("space", "toggle", "a", "apply", "esc", "back", "ctrl+c", "quit"))
+	b.WriteString(m.renderButtons(m.buttons()))
 
 	return b.String()
 }
@@ -588,19 +594,9 @@ func (m *Model) viewScanSummary() string {
 	}
 
 	b.WriteString("\n\n")
-	b.WriteString(m.hints("any key", "back to menu", "ctrl+c", "quit"))
+	b.WriteString(m.renderButtons(m.buttons()))
 
 	return b.String()
-}
-
-// hints renders alternating key/label pairs in the footer.
-func (m *Model) hints(pairs ...string) string {
-	var parts []string
-	for i := 0; i+1 < len(pairs); i += 2 {
-		parts = append(parts, m.styles.KeyHint.Render(pairs[i])+" "+m.styles.Faint.Render(pairs[i+1]))
-	}
-
-	return strings.Join(parts, m.styles.Faint.Render(" · "))
 }
 
 // articleOf extracts a German article ("der"/"die"/"das") from a suggestion's
