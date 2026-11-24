@@ -55,7 +55,12 @@ func (m *Model) do(act action) (tea.Model, tea.Cmd) {
 		m.input.Reset()
 		return m, nil
 	case actAdd:
+		if m.state != stateAddPreview {
+			return m, nil
+		}
+
 		m.state = stateAddSaving
+
 		return m, tea.Batch(m.spinner.Tick, addNoteCmd(m.svc, m.deck, m.previewNote))
 	case actEdit:
 		return m.enterEdit()
@@ -75,6 +80,10 @@ func (m *Model) do(act action) (tea.Model, tea.Cmd) {
 		m.toggleCurrent()
 		return m, nil
 	case actApply:
+		if m.state != stateScanList {
+			return m, nil
+		}
+
 		chosen := m.chosenSuggestions()
 		m.state = stateApplyLoading
 

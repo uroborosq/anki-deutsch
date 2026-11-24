@@ -37,6 +37,7 @@ func TestKeyActionMapping(t *testing.T) {
 		{"edit ctrl+s", stateAddEdit, 0, tea.KeyMsg{Type: tea.KeyCtrlS}, actSave, true},
 		{"edit tab from front", stateAddEdit, 0, tea.KeyMsg{Type: tea.KeyTab}, actFocusBack, true},
 		{"edit tab from back", stateAddEdit, 1, tea.KeyMsg{Type: tea.KeyTab}, actFocusFront, true},
+		{"edit shift+tab from back", stateAddEdit, 1, tea.KeyMsg{Type: tea.KeyShiftTab}, actFocusFront, true},
 		{"edit letter", stateAddEdit, 0, runes("x"), actNone, false},
 		{"result any", stateAddResult, 0, runes("x"), actNextWord, true},
 		{"scan space", stateScanList, 0, tea.KeyMsg{Type: tea.KeySpace}, actToggle, true},
@@ -93,7 +94,7 @@ func TestDoBack(t *testing.T) {
 	}
 }
 
-func TestDoManualOpensEditorOnBack(t *testing.T) {
+func TestDoManualFocusesBackField(t *testing.T) {
 	m := New(usecasetest.FakeService{}, "Deutsch")
 	m.state = stateAddInput
 	m.input.SetValue("  Quark ")
@@ -106,5 +107,40 @@ func TestDoManualOpensEditorOnBack(t *testing.T) {
 
 	if m.editFront.Value() != "Quark" {
 		t.Fatalf("Front = %q, want Quark", m.editFront.Value())
+	}
+}
+
+func TestDoAnkiWritesOnlyFromTheirScreen(t *testing.T) {
+	m := New(usecasetest.FakeService{}, "Deutsch")
+	m.state = stateAddInput
+
+	if _, cmd := m.do(actAdd); cmd != nil || m.state != stateAddInput {
+		t.Fatalf("actAdd outside preview must be a no-op (state=%d)", m.state)
+	}
+
+	m.state = stateModePick
+	if _, cmd := m.do(actApply); cmd != nil || m.state != stateModePick {
+		t.Fatalf("actApply outside the scan list must be a no-op (state=%d)", m.state)
+	}
+}
+
+func TestEditEnterInFrontMovesToBack(t *testing.T) {
+	m := New(usecasetest.FakeService{}, "Deutsch")
+	m.previewNote.Front = "der Hund"
+	m.state = stateAddPreview
+	m.do(actEdit)
+
+	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.state != stateAddEdit || m.editFocus != 1 {
+		t.Fatalf("state=%d focus=%d, want edit with Back focused", m.state, m.editFocus)
+	}
+
+	if m.previewNote.Front != "der Hund" {
+		t.Fatalf("enter must not save: Front = %q", m.previewNote.Front)
+	}
+
+	// Enter in Back is a newline, not an action.
+	if _, ok := m.keyAction(tea.KeyMsg{Type: tea.KeyEnter}); ok {
+		t.Fatalf("enter in Back should be forwarded to the textarea")
 	}
 }

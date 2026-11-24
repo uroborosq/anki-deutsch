@@ -83,6 +83,12 @@ func (m *Model) editKeyAction(key string) (action, bool) {
 		}
 
 		return actFocusFront, true
+	case "enter":
+		// Enter in the single-line Front field moves on to Back; in Back it is
+		// a newline and is forwarded to the textarea.
+		if m.editFocus == 0 {
+			return actFocusBack, true
+		}
 	}
 
 	return actNone, false
