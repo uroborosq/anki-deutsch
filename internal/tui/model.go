@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	zone "github.com/lrstanley/bubblezone"
 
 	"anki/internal/deckbuilder"
@@ -608,8 +609,11 @@ func (m *Model) viewScanList() string {
 			detail = m.styles.Skipped.Render("skipped: " + s.Reason)
 		}
 
+		detail = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(detail)
+
 		row := fmt.Sprintf("%s%s %s  %s", cursor, box, line, detail)
 		if m.width > 0 {
+			row = ansi.Truncate(row, m.width, "…")
 			row = lipgloss.NewStyle().Width(m.width).Render(row)
 		}
 

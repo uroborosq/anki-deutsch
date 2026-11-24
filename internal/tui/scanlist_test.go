@@ -132,3 +132,21 @@ func TestScanRowsTappableAcrossWidth(t *testing.T) {
 		t.Fatalf("scan-row-0 EndX = %d, want >= 70", end)
 	}
 }
+
+func TestLongScanRowStaysOneLine(t *testing.T) {
+	s := makeSuggestions(3)
+	s[0].Preview = strings.Repeat("lang ", 20)
+	s[1].Preview = "erste Zeile\nzweite Zeile"
+	m := scanScreen(t, 40, 30, s)
+
+	// title + blank + 3 rows + blank + footer
+	want := 2 + 3 + 1 + lipgloss.Height(m.renderButtons(m.buttons()))
+	if h := lipgloss.Height(m.render()); h != want {
+		t.Fatalf("scan screen is %d rows, want %d (one line per suggestion):\n%s", h, want, m.render())
+	}
+
+	_, _ = zoneCenter(t, m, "scan-row-0")
+	if z := m.zones.Get("scan-row-0"); z.StartY != z.EndY {
+		t.Fatalf("scan-row-0 spans rows %d..%d, want a single row", z.StartY, z.EndY)
+	}
+}
