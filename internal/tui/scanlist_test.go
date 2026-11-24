@@ -68,8 +68,8 @@ func TestScanNextPageMovesWindow(t *testing.T) {
 	}
 
 	m, _ = tap(t, m, "btn-next-page")
-	if m.cursor != m.scanWindow() || m.scanOffset == 0 {
-		t.Fatalf("cursor=%d offset=%d, want cursor=%d and a shifted window", m.cursor, m.scanOffset, m.scanWindow())
+	if m.cursor != m.scanWindow() || m.scanOffset != m.scanWindow() {
+		t.Fatalf("cursor=%d offset=%d, want both %d", m.cursor, m.scanOffset, m.scanWindow())
 	}
 }
 
@@ -148,5 +148,79 @@ func TestLongScanRowStaysOneLine(t *testing.T) {
 	_, _ = zoneCenter(t, m, "scan-row-0")
 	if z := m.zones.Get("scan-row-0"); z.StartY != z.EndY {
 		t.Fatalf("scan-row-0 spans rows %d..%d, want a single row", z.StartY, z.EndY)
+	}
+}
+
+func TestScanGrowingWindowResetsOffset(t *testing.T) {
+	m := scanScreen(t, 80, 15, makeSuggestions(30))
+	for range 29 {
+		m, _ = update(t, m, runes("j"))
+	}
+
+	m, _ = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 60})
+	if m.scanOffset != 0 || !strings.Contains(m.render(), "w00") {
+		t.Fatalf("offset=%d, want 0 with w00 visible:\n%s", m.scanOffset, m.render())
+	}
+}
+
+func TestScanPagingMovesWholeWindow(t *testing.T) {
+	m := scanScreen(t, 80, 15, makeSuggestions(30))
+	if m.scanWindow() != 9 {
+		t.Fatalf("window = %d, want 9", m.scanWindow())
+	}
+
+	m.do(actNextPage)
+
+	if m.scanOffset != 9 || m.cursor != 9 {
+		t.Fatalf("after Next offset=%d cursor=%d, want 9 and 9", m.scanOffset, m.cursor)
+	}
+
+	m = scanScreen(t, 80, 15, makeSuggestions(30))
+	for range 29 {
+		m, _ = update(t, m, runes("j"))
+	}
+
+	m.do(actPrevPage)
+
+	if m.scanOffset != 12 || m.cursor < 12 || m.cursor >= 21 {
+		t.Fatalf("after Prev offset=%d cursor=%d, want 12 and cursor in [12,21)", m.scanOffset, m.cursor)
+	}
+}
+
+func TestScanEmptyListZeroHeightOffset(t *testing.T) {
+	m := scanScreen(t, 80, 15, nil)
+	m, _ = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 0})
+	m.clampScanOffset()
+
+	if m.scanOffset != 0 {
+		t.Fatalf("offset = %d, want 0", m.scanOffset)
+	}
+}
+
+func TestScanWindowIndependentOfSelectedCount(t *testing.T) {
+	m := scanScreen(t, 28, 20, makeSuggestions(10))
+	win := m.scanWindow()
+
+	m.do(actToggle)
+
+	if got := m.scanWindow(); got != win {
+		t.Fatalf("window %d -> %d after deselecting a row", win, got)
+	}
+
+	m.do(actToggle)
+
+	if got := m.scanWindow(); got != win {
+		t.Fatalf("window %d -> %d after reselecting a row", win, got)
+	}
+}
+
+func TestTabInScanPreviewStaysOneLine(t *testing.T) {
+	s := makeSuggestions(3)
+	s[0].Preview = strings.Repeat("a\t", 30)
+	m := scanScreen(t, 40, 30, s)
+
+	want := 2 + 3 + 1 + lipgloss.Height(m.renderButtons(m.buttons()))
+	if h := lipgloss.Height(m.render()); h != want {
+		t.Fatalf("scan screen is %d rows, want %d:\n%s", h, want, m.render())
 	}
 }

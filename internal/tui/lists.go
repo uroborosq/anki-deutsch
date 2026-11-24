@@ -97,7 +97,15 @@ func (m *Model) page(dir int) {
 	case stateModePick:
 		l = &m.modeList
 	case stateScanList:
-		m.moveScanCursor(dir * m.scanWindow())
+		n := len(m.suggestions)
+		if n == 0 {
+			return
+		}
+
+		win := m.scanWindow()
+		m.scanOffset = min(max(m.scanOffset+dir*win, 0), max(n-win, 0))
+		m.cursor = min(max(m.cursor+dir*win, 0), n-1)
+		m.clampScanOffset()
 
 		return
 	default:

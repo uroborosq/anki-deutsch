@@ -1,6 +1,10 @@
 package tui
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"fmt"
+
+	"github.com/charmbracelet/lipgloss"
+)
 
 // zoneScanRow prefixes the zone of each suggestion row; the suffix is its index.
 const zoneScanRow = "scan-row-"
@@ -12,7 +16,11 @@ const scanChrome = 3
 // scanFooterButtons is the tallest footer the suggestion list can show; the row
 // window is sized against it so it never depends on the buttons it decides.
 func (m *Model) scanFooterButtons() []button {
-	return []button{btnPrevPage, btnNextPage, m.applyButton(), btnBack}
+	// The Apply label is sized for the largest possible count so the footer
+	// height never changes as rows are toggled.
+	apply := button{id: "apply", label: fmt.Sprintf("Apply (%d)", len(m.suggestions)), key: "a", act: actApply}
+
+	return []button{btnPrevPage, btnNextPage, apply, btnBack}
 }
 
 // scanWindow is how many suggestion rows fit on screen. Before the first
@@ -41,6 +49,11 @@ func (m *Model) moveScanCursor(delta int) {
 // clampScanOffset shifts the window so the cursor stays visible.
 func (m *Model) clampScanOffset() {
 	win := m.scanWindow()
+	if win <= 0 || len(m.suggestions) == 0 {
+		m.scanOffset = 0
+
+		return
+	}
 
 	if m.cursor < m.scanOffset {
 		m.scanOffset = m.cursor
@@ -49,4 +62,6 @@ func (m *Model) clampScanOffset() {
 	if m.cursor >= m.scanOffset+win {
 		m.scanOffset = m.cursor - win + 1
 	}
+
+	m.scanOffset = max(min(m.scanOffset, len(m.suggestions)-win), 0)
 }

@@ -572,6 +572,9 @@ func (m *Model) viewAddResult() string {
 	return b.String()
 }
 
+// flattenReplacer turns a preview into a single line.
+var flattenReplacer = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
+
 func (m *Model) viewScanList() string {
 	var b strings.Builder
 	b.WriteString(m.styles.Title.Render(" Suggestions "))
@@ -609,7 +612,7 @@ func (m *Model) viewScanList() string {
 			detail = m.styles.Skipped.Render("skipped: " + s.Reason)
 		}
 
-		detail = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(detail)
+		detail = flattenReplacer.Replace(detail)
 
 		row := fmt.Sprintf("%s%s %s  %s", cursor, box, line, detail)
 		if m.width > 0 {
