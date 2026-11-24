@@ -387,12 +387,12 @@ func (m *Model) setSuggestions(suggestions []deckbuilder.Suggestion) {
 	m.state = stateScanList
 }
 
-// setSize keeps the embedded components sized to the window.
 // editorChrome counts the rows of the editor besides the Back textarea and the
 // footer: the title, the deck line, a blank line, the Front label, the Front
 // input, a blank line, the Back label and the blank line before the footer.
 const editorChrome = 8
 
+// setSize keeps the embedded components sized to the window.
 func (m *Model) setSize(w, h int) {
 	m.width, m.height = w, h
 
