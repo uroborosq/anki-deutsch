@@ -406,6 +406,24 @@ func (m *Model) setSize(w, h int) {
 	m.clampScanOffset()
 
 	m.editBack.SetHeight(6)
+
+	if h > 0 {
+		m.editBack.SetHeight(clamp(h-editorChrome-m.editorFooterHeight(), 2, 6))
+	}
+}
+
+// editorFooterHeight is the height of the editor's Save/Cancel buttons.
+func (m *Model) editorFooterHeight() int {
+	saved := m.state
+	m.state = stateAddEdit
+	bs := m.buttons()
+	m.state = saved
+
+	return lipgloss.Height(m.renderButtons(bs))
+}
+
+func clamp(v, lo, hi int) int {
+	return max(lo, min(v, hi))
 }
 
 // View renders the active screen and strips the zone markers, recording where
@@ -533,12 +551,14 @@ func (m *Model) viewAddEdit() string {
 	b.WriteString(m.styles.Faint.Render("deck: " + string(m.deck)))
 	b.WriteString("\n\n")
 
-	b.WriteString(m.zones.Mark(zoneFieldFront,
-		m.fieldLabel("Front", m.editFocus == 0)+"\n"+m.editFront.View()))
+	b.WriteString(m.zones.Mark(zoneFieldFrontLabel, m.fieldLabel("Front", m.editFocus == 0)))
+	b.WriteString("\n")
+	b.WriteString(m.zones.Mark(zoneFieldFront, m.editFront.View()))
 	b.WriteString("\n\n")
 
-	b.WriteString(m.zones.Mark(zoneFieldBack,
-		m.fieldLabel("Back", m.editFocus == 1)+"\n"+m.editBack.View()))
+	b.WriteString(m.zones.Mark(zoneFieldBackLabel, m.fieldLabel("Back", m.editFocus == 1)))
+	b.WriteString("\n")
+	b.WriteString(m.zones.Mark(zoneFieldBack, m.editBack.View()))
 	b.WriteString("\n\n")
 
 	b.WriteString(m.renderButtons(m.buttons()))
@@ -671,3 +691,8 @@ func firstArticle(text string) string {
 
 	return ""
 }
+
+// editorChrome counts the rows of the editor besides the Back textarea and the
+// footer: the title, the deck line, a blank line, the Front label, the Front
+// input, a blank line, the Back label and the blank line before the footer.
+const editorChrome = 8

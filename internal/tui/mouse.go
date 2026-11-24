@@ -8,8 +8,10 @@ import (
 
 // Zones of the editor fields; a tap focuses the field.
 const (
-	zoneFieldFront = "field-front"
-	zoneFieldBack  = "field-back"
+	zoneFieldFront      = "field-front"
+	zoneFieldBack       = "field-back"
+	zoneFieldFrontLabel = "field-front-label"
+	zoneFieldBackLabel  = "field-back-label"
 )
 
 // target is what a tap at a cell activates: the zone it hit and the action.
@@ -28,11 +30,14 @@ type target struct {
 // the press state.
 func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	switch {
-	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
+	case msg.Action == tea.MouseActionPress && !isWheel(msg.Button):
+		// Any non-wheel press counts, so under X10 encoding (every release is
+		// Button None) the release of a right or middle press cancels itself:
+		// only a left press records a zone, others leave "" which never matches.
 		m.pressSeen = true
 		m.pressedZone = ""
 
-		if t, ok := m.hitTest(msg); ok {
+		if t, ok := m.hitTest(msg); ok && msg.Button == tea.MouseButtonLeft {
 			m.pressedZone = t.zone
 		}
 
@@ -58,6 +63,15 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m.scroll(1)
 	default:
 		return m, nil
+	}
+}
+
+func isWheel(b tea.MouseButton) bool {
+	switch b {
+	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown, tea.MouseButtonWheelLeft, tea.MouseButtonWheelRight:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -88,8 +102,12 @@ func (m *Model) hitTest(msg tea.MouseMsg) (target, bool) {
 		}
 	case stateAddEdit:
 		switch {
+		case m.zones.Get(zoneFieldFrontLabel).InBounds(msg):
+			return target{zone: zoneFieldFrontLabel, act: actFocusFront}, true
 		case m.zones.Get(zoneFieldFront).InBounds(msg):
 			return target{zone: zoneFieldFront, act: actFocusFront}, true
+		case m.zones.Get(zoneFieldBackLabel).InBounds(msg):
+			return target{zone: zoneFieldBackLabel, act: actFocusBack}, true
 		case m.zones.Get(zoneFieldBack).InBounds(msg):
 			return target{zone: zoneFieldBack, act: actFocusBack}, true
 		}

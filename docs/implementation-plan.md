@@ -302,6 +302,8 @@ Back, Quit; дополнения — Prev, Next, Apply с самым широк�
 `addDoneMsg{uint64}`, `addErrMsg{error}`, `scanDoneMsg{[]Suggestion}`,
 `scanErrMsg{error}`, `applyDoneMsg{updated, skipped int}`, `applyErrMsg{error}`.
 
+Редактор: заголовок и поле каждого из Front/Back — отдельные зоны (`field-front-label`, `field-front`, `field-back-label`, `field-back`), чтобы видимое поле тапалось даже при обрезанном заголовке. Высота textarea Back в `setSize` — `clamp(h - editorChrome - footer, 2, 6)`, при неизвестной высоте 6.
+
 **Правило:** все HTTP-вызовы — только внутри `tea.Cmd`, возвращающих `tea.Msg`.
 В `Update` никаких синхронных сетевых вызовов, иначе UI зависает.
 

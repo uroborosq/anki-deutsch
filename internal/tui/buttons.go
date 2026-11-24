@@ -33,7 +33,7 @@ var (
 func (m *Model) buttons() []button {
 	switch m.state {
 	case stateDeckPick:
-		return append(pageButtons(m.deckList.Paginator.TotalPages > 1), btnQuit)
+		return append(pageButtons(m.height > 0 && m.deckList.Paginator.TotalPages > 1), btnQuit)
 	case stateModePick:
 		// Unsized lists (height 0) report a bogus page count, so ignore them.
 		bs := pageButtons(m.height > 0 && m.modeList.Paginator.TotalPages > 1)

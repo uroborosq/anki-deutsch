@@ -221,3 +221,113 @@ func TestTapSaveOnOverflowingEditor(t *testing.T) {
 		t.Fatalf("state = %d, want stateAddPreview after tapping Save", m.state)
 	}
 }
+
+// editorAt opens the manual editor on a width-80 window of height h.
+func editorAt(t *testing.T, h int) *Model {
+	t.Helper()
+
+	m := New(usecasetest.FakeService{}, "Deutsch")
+	m, _ = update(t, m, tea.WindowSizeMsg{Width: 80, Height: h})
+	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m.input.SetValue("Quark")
+	m.do(actManual)
+
+	return m
+}
+
+func minEditorHeight(t *testing.T) int {
+	t.Helper()
+
+	m := New(usecasetest.FakeService{}, "Deutsch")
+	m, _ = update(t, m, tea.WindowSizeMsg{Width: 80, Height: 30})
+	m.state = stateAddEdit
+
+	return editorChrome + 2 + lipgloss.Height(m.renderButtons(m.buttons()))
+}
+
+func TestEditorFitsEveryHeightFromMinimum(t *testing.T) {
+	for h := minEditorHeight(t); h <= 24; h++ {
+		m := editorAt(t, h)
+		if got := lipgloss.Height(m.render()); got > h {
+			t.Errorf("height %d: editor is %d rows tall", h, got)
+		}
+	}
+}
+
+func TestTapFrontAndSaveAtMinimumHeight(t *testing.T) {
+	m := editorAt(t, minEditorHeight(t))
+	if m.editFocus != 1 {
+		t.Fatalf("focus = %d, want Back", m.editFocus)
+	}
+
+	m, _ = tap(t, m, "field-front")
+	if m.editFocus != 0 {
+		t.Fatalf("focus = %d after tapping Front, want 0", m.editFocus)
+	}
+
+	m, _ = tap(t, m, "btn-save")
+	if m.state != stateAddPreview {
+		t.Fatalf("state = %d, want stateAddPreview", m.state)
+	}
+}
+
+// Below the minimum the editor overflows: the Front label is clipped away but
+// the input is visible and must stay tappable through its own zone.
+func TestTapFrontInputWithClippedLabel(t *testing.T) {
+	found := false
+
+	for h := 1; h < minEditorHeight(t); h++ {
+		m := editorAt(t, h)
+		scanAndSettle(t, m, "")
+		m.zones.Clear("field-front-label")
+		m.zones.Clear("field-front")
+		scanAndSettle(t, m, clipToHeight(m.render(), m.height))
+
+		if !m.zones.Get("field-front-label").IsZero() || m.zones.Get("field-front").IsZero() {
+			continue
+		}
+
+		found = true
+
+		m, _ = tap(t, m, "field-front")
+		if m.editFocus != 0 {
+			t.Fatalf("height %d: focus = %d, want 0", h, m.editFocus)
+		}
+	}
+
+	if !found {
+		t.Fatal("no height clips the label but keeps the input")
+	}
+}
+
+func TestX10ReleaseAfterRightPressIgnored(t *testing.T) {
+	m := inputScreen(t, usecasetest.FakeService{})
+	m.input.SetValue("Hund")
+
+	x, y := zoneCenter(t, m, "btn-clear")
+
+	m, _ = update(t, m, mouse(x, y, tea.MouseActionPress, tea.MouseButtonRight))
+	m, _ = update(t, m, mouse(x, y, tea.MouseActionRelease, tea.MouseButtonNone))
+
+	if m.input.Value() != "Hund" {
+		t.Fatalf("value = %q, want unchanged", m.input.Value())
+	}
+}
+
+func TestTapWrappedSecondRowButton(t *testing.T) {
+	m := New(usecasetest.FakeService{}, "Deutsch")
+	m, _ = update(t, m, tea.WindowSizeMsg{Width: 40, Height: 30})
+	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+
+	_, lookupY := zoneCenter(t, m, "btn-lookup")
+	_, backY := zoneCenter(t, m, "btn-back")
+
+	if m.zones.Get("btn-back").StartY <= m.zones.Get("btn-lookup").StartY || backY <= lookupY {
+		t.Fatalf("precondition: btn-back must wrap below btn-lookup")
+	}
+
+	m, _ = tap(t, m, "btn-back")
+	if m.state != stateModePick {
+		t.Fatalf("state = %d, want stateModePick", m.state)
+	}
+}

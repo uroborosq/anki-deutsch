@@ -34,8 +34,10 @@ const (
 	actNextPage          // next page of the active list
 )
 
-// do executes an action on the current screen. Callers only pass actions that
-// are valid for the current state (keyAction and buttons guarantee that).
+// do executes an action on the current screen. Callers pass actions valid for
+// the current state (keyAction and buttons guarantee that); actAdd and actApply,
+// the only actions that write to Anki, are additionally guarded here as defence
+// in depth.
 func (m *Model) do(act action) (tea.Model, tea.Cmd) {
 	switch act {
 	case actQuit:
@@ -128,6 +130,7 @@ func (m *Model) back() (tea.Model, tea.Cmd) {
 	switch m.state {
 	case stateModePick:
 		if !m.hasDefaultDeck {
+			m.lastErr = nil
 			m.state = stateDeckPick
 		}
 	case stateAddInput:

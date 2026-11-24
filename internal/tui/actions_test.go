@@ -1,11 +1,14 @@
 package tui
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"anki/internal/deckbuilder/usecase/usecasetest"
+	"anki/internal/flashcard"
 )
 
 func runes(s string) tea.KeyMsg {
@@ -142,5 +145,18 @@ func TestEditEnterInFrontMovesToBack(t *testing.T) {
 	// Enter in Back is a newline, not an action.
 	if _, ok := m.keyAction(tea.KeyMsg{Type: tea.KeyEnter}); ok {
 		t.Fatalf("enter in Back should be forwarded to the textarea")
+	}
+}
+
+func TestBackToDeckPickClearsStaleError(t *testing.T) {
+	m := New(usecasetest.FakeService{}, "")
+	m, _ = update(t, m, decksMsg{decks: []flashcard.DeckName{"A", "B"}})
+	m.state = stateModePick
+	m.lastErr = errors.New("old")
+
+	m.do(actBack)
+
+	if m.state != stateDeckPick || m.lastErr != nil || strings.Contains(m.render(), "old") {
+		t.Fatalf("state=%d lastErr=%v, want deck picker without the old error", m.state, m.lastErr)
 	}
 }

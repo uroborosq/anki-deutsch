@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"anki/internal/deckbuilder/usecase/usecasetest"
+	"anki/internal/flashcard"
 )
 
 func TestButtonsPerState(t *testing.T) {
@@ -82,5 +84,20 @@ func TestViewRecordsButtonZonesAndStripsMarkers(t *testing.T) {
 
 	if _, y := zoneCenter(t, m, "btn-lookup"); y < 4 {
 		t.Fatalf("btn-lookup at row %d, want below the title and input", y)
+	}
+}
+
+func TestDeckPickIgnoresPagesBeforeSizing(t *testing.T) {
+	m := New(usecasetest.FakeService{}, "")
+
+	decks := make([]flashcard.DeckName, 20)
+	for i := range decks {
+		decks[i] = flashcard.DeckName(fmt.Sprintf("D%d", i))
+	}
+
+	m, _ = update(t, m, decksMsg{decks: decks})
+
+	if got := buttonIDs(m.buttons()); !slices.Equal(got, []string{"quit"}) {
+		t.Fatalf("buttons = %v, want [quit]", got)
 	}
 }
