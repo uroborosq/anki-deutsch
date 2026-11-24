@@ -55,7 +55,7 @@ func main() {
 
 	svc := usecase.NewService(dict, cards)
 
-	program := tea.NewProgram(tui.New(svc, *deck), tea.WithAltScreen())
+	program := tea.NewProgram(tui.New(svc, *deck), tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := program.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)

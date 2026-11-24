@@ -241,6 +241,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		return m, nil
 
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
+
 	case tea.KeyMsg:
 		if msg.Type == tea.KeyCtrlC {
 			return m, tea.Quit
@@ -391,9 +394,27 @@ func (m *Model) setSize(w, h int) {
 }
 
 // View renders the active screen and strips the zone markers, recording where
-// each tappable zone landed so mouse events can be hit-tested.
+// each tappable zone landed so mouse events can be hit-tested. The view is
+// clipped to the window height first, because Bubble Tea drops the top lines of
+// an overflowing view and zone coordinates must match what is on screen.
 func (m *Model) View() string {
-	return m.zones.Scan(m.render())
+	return m.zones.Scan(clipToHeight(m.render(), m.height))
+}
+
+// clipToHeight drops the top lines that do not fit in h rows, exactly as Bubble
+// Tea's renderer does, so zone coordinates match what is actually on screen.
+// A zero height (no WindowSizeMsg yet) leaves the view untouched.
+func clipToHeight(view string, h int) string {
+	if h <= 0 {
+		return view
+	}
+
+	lines := strings.Split(view, "\n")
+	if len(lines) <= h {
+		return view
+	}
+
+	return strings.Join(lines[len(lines)-h:], "\n")
 }
 
 // render draws the active screen with zone markers still in place.
@@ -497,14 +518,12 @@ func (m *Model) viewAddEdit() string {
 	b.WriteString(m.styles.Faint.Render("deck: " + string(m.deck)))
 	b.WriteString("\n\n")
 
-	b.WriteString(m.fieldLabel("Front", m.editFocus == 0))
-	b.WriteString("\n")
-	b.WriteString(m.editFront.View())
+	b.WriteString(m.zones.Mark(zoneFieldFront,
+		m.fieldLabel("Front", m.editFocus == 0)+"\n"+m.editFront.View()))
 	b.WriteString("\n\n")
 
-	b.WriteString(m.fieldLabel("Back", m.editFocus == 1))
-	b.WriteString("\n")
-	b.WriteString(m.editBack.View())
+	b.WriteString(m.zones.Mark(zoneFieldBack,
+		m.fieldLabel("Back", m.editFocus == 1)+"\n"+m.editBack.View()))
 	b.WriteString("\n\n")
 
 	b.WriteString(m.renderButtons(m.buttons()))

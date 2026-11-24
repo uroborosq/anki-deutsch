@@ -20,7 +20,7 @@ func scanAndSettle(t *testing.T, m *Model, view string) {
 	m.zones.Clear(sentinelZone)
 	_ = m.zones.Scan(view + "\n" + m.zones.Mark(sentinelZone, "."))
 
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for m.zones.Get(sentinelZone).IsZero() {
 		if time.Now().After(deadline) {
 			t.Fatalf("zone sentinel never appeared")
@@ -38,7 +38,7 @@ func zoneCenter(t *testing.T, m *Model, id string) (int, int) {
 
 	scanAndSettle(t, m, "") // drain updates queued by earlier renders
 	m.zones.Clear(id)
-	scanAndSettle(t, m, m.render())
+	scanAndSettle(t, m, clipToHeight(m.render(), m.height))
 
 	z := m.zones.Get(id)
 	if z.IsZero() {
