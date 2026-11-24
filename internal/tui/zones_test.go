@@ -48,11 +48,14 @@ func zoneCenter(t *testing.T, m *Model, id string) (int, int) {
 	return (z.StartX + z.EndX) / 2, (z.StartY + z.EndY) / 2
 }
 
-// tap renders the screen and sends a left-button release in the centre of id.
+// tap renders the screen, then sends a left-button press and a left-button
+// release in the centre of id. It returns the model and command of the release.
 func tap(t *testing.T, m *Model, id string) (*Model, tea.Cmd) {
 	t.Helper()
 
 	x, y := zoneCenter(t, m, id)
+
+	m, _ = update(t, m, tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
 
 	return update(t, m, tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft})
 }

@@ -95,11 +95,81 @@ func TestTapResultNextWord(t *testing.T) {
 
 func TestTapOutsideZonesIsNoop(t *testing.T) {
 	m := inputScreen(t, usecasetest.FakeService{})
-	_ = m.View()
+	m.input.SetValue("Hund")
 
-	m, _ = update(t, m, tea.MouseMsg{X: 0, Y: 0, Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft})
-	if m.state != stateAddInput {
-		t.Fatalf("state = %d, want stateAddInput after a tap on the title", m.state)
+	x, y := zoneCenter(t, m, "btn-lookup")
+
+	// Layout: title 0, deck 1, blank 2, input box 3-5, blank 6, buttons 7-9.
+	// Row y-2 is the blank line between the input box and the buttons.
+	y -= 2
+	if m.zones.Get("btn-lookup").InBounds(tea.MouseMsg{X: x, Y: y}) {
+		t.Fatalf("precondition: (%d,%d) must be outside every zone", x, y)
+	}
+
+	m, _ = update(t, m, tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	m, _ = update(t, m, tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionRelease, Button: tea.MouseButtonLeft})
+
+	if m.state != stateAddInput || m.input.Value() != "Hund" {
+		t.Fatalf("state=%d value=%q, want untouched input screen", m.state, m.input.Value())
+	}
+}
+
+func mouse(x, y int, a tea.MouseAction, b tea.MouseButton) tea.MouseMsg {
+	return tea.MouseMsg{X: x, Y: y, Action: a, Button: b}
+}
+
+func TestDragBetweenButtonsIsIgnored(t *testing.T) {
+	m := inputScreen(t, usecasetest.FakeService{})
+	m.input.SetValue("Hund")
+
+	lx, ly := zoneCenter(t, m, "btn-lookup")
+	cx, cy := zoneCenter(t, m, "btn-clear")
+
+	m, _ = update(t, m, mouse(lx, ly, tea.MouseActionPress, tea.MouseButtonLeft))
+	m, _ = update(t, m, mouse(cx, cy, tea.MouseActionRelease, tea.MouseButtonLeft))
+
+	if m.state != stateAddInput || m.input.Value() != "Hund" {
+		t.Fatalf("state=%d value=%q, want drag ignored", m.state, m.input.Value())
+	}
+}
+
+func TestReleaseWithoutPressStillTaps(t *testing.T) {
+	m := inputScreen(t, usecasetest.FakeService{})
+	m.input.SetValue("Hund")
+
+	x, y := zoneCenter(t, m, "btn-clear")
+
+	m, _ = update(t, m, mouse(x, y, tea.MouseActionRelease, tea.MouseButtonLeft))
+	if m.input.Value() != "" {
+		t.Fatalf("value = %q, want cleared", m.input.Value())
+	}
+}
+
+func TestX10ReleaseCounts(t *testing.T) {
+	m := inputScreen(t, usecasetest.FakeService{})
+	m.input.SetValue("Hund")
+
+	x, y := zoneCenter(t, m, "btn-clear")
+
+	m, _ = update(t, m, mouse(x, y, tea.MouseActionPress, tea.MouseButtonLeft))
+	m, _ = update(t, m, mouse(x, y, tea.MouseActionRelease, tea.MouseButtonNone))
+
+	if m.input.Value() != "" {
+		t.Fatalf("value = %q, want cleared", m.input.Value())
+	}
+}
+
+func TestRightButtonIgnored(t *testing.T) {
+	m := inputScreen(t, usecasetest.FakeService{})
+	m.input.SetValue("Hund")
+
+	x, y := zoneCenter(t, m, "btn-clear")
+
+	m, _ = update(t, m, mouse(x, y, tea.MouseActionPress, tea.MouseButtonRight))
+	m, _ = update(t, m, mouse(x, y, tea.MouseActionRelease, tea.MouseButtonRight))
+
+	if m.input.Value() != "Hund" {
+		t.Fatalf("value = %q, want unchanged", m.input.Value())
 	}
 }
 

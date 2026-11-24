@@ -62,6 +62,12 @@ type Model struct {
 	zones  *zone.Manager // records where tappable zones landed in the last View
 	state  state
 
+	// mouse tap tracking: pressedZone is the zone hit by the last left press
+	// ("" if it missed every zone); pressSeen records whether a left press
+	// arrived since the last release.
+	pressedZone string
+	pressSeen   bool
+
 	width  int
 	height int
 
