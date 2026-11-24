@@ -129,7 +129,8 @@ func New(svc usecase.Service, defaultDeck string) *Model {
 	delegate.Styles.SelectedTitle = st.Selected
 	delegate.Styles.SelectedDesc = st.Faint
 
-	deckList := list.New(nil, delegate, 0, 0)
+	zones := zone.New()
+	deckList := list.New(nil, zoneDelegate{DefaultDelegate: delegate, zones: zones, prefix: zoneDeckRow}, 0, 0)
 	deckList.Title = "Pick a deck"
 	deckList.SetShowStatusBar(false)
 	deckList.SetShowHelp(false)
@@ -138,7 +139,7 @@ func New(svc usecase.Service, defaultDeck string) *Model {
 	modeList := list.New([]list.Item{
 		listItem{title: modeAddTitle, desc: "Add a single word to the deck"},
 		listItem{title: modeScanTitle, desc: "Scan the deck and fill in blanks"},
-	}, delegate, 0, 0)
+	}, zoneDelegate{DefaultDelegate: delegate, zones: zones, prefix: zoneModeRow}, 0, 0)
 	modeList.Title = "Choose a mode"
 	modeList.SetShowStatusBar(false)
 	modeList.SetShowHelp(false)
@@ -148,7 +149,7 @@ func New(svc usecase.Service, defaultDeck string) *Model {
 	m := &Model{
 		svc:       svc,
 		styles:    st,
-		zones:     zone.New(),
+		zones:     zones,
 		input:     ti,
 		spinner:   sp,
 		deckList:  deckList,

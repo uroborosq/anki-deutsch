@@ -1,6 +1,10 @@
 package tui
 
-import tea "github.com/charmbracelet/bubbletea"
+import (
+	"strconv"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
 
 // Zones of the editor fields; a tap focuses the field.
 const (
@@ -10,16 +14,18 @@ const (
 
 // target is what a tap at a cell activates: the zone it hit and the action.
 type target struct {
-	zone string
-	act  action
+	zone   string
+	act    action
+	before func() // optional; runs before act (e.g. select the tapped row)
 }
 
 // handleMouse routes a mouse event. A tap is a left press followed by a release
 // (left, or none for X10 encoding) in the same zone; a release that lands in a
 // different zone than its press is ignored, so a finger slipping from one
 // control onto another fires nothing. A release with no preceding press is
-// accepted, for terminals that report only releases. Other buttons, motion and
-// wheel events are ignored.
+// accepted, for terminals that report only releases. Other buttons and motion
+// are ignored. The wheel (any action) scrolls the active list and never touches
+// the press state.
 func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
@@ -41,7 +47,15 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
+		if t.before != nil {
+			t.before()
+		}
+
 		return m.do(t.act)
+	case msg.Button == tea.MouseButtonWheelUp:
+		return m.scroll(-1)
+	case msg.Button == tea.MouseButtonWheelDown:
+		return m.scroll(1)
 	default:
 		return m, nil
 	}
@@ -57,6 +71,16 @@ func (m *Model) hitTest(msg tea.MouseMsg) (target, bool) {
 	}
 
 	switch m.state {
+	case stateDeckPick:
+		start, end := visibleBounds(&m.deckList)
+		if i, ok := m.tappedRow(msg, zoneDeckRow, start, end); ok {
+			return target{zone: zoneDeckRow + strconv.Itoa(i), act: actSelect, before: func() { m.deckList.Select(i) }}, true
+		}
+	case stateModePick:
+		start, end := visibleBounds(&m.modeList)
+		if i, ok := m.tappedRow(msg, zoneModeRow, start, end); ok {
+			return target{zone: zoneModeRow + strconv.Itoa(i), act: actSelect, before: func() { m.modeList.Select(i) }}, true
+		}
 	case stateAddEdit:
 		switch {
 		case m.zones.Get(zoneFieldFront).InBounds(msg):

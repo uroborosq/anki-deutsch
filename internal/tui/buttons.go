@@ -33,7 +33,7 @@ var (
 func (m *Model) buttons() []button {
 	switch m.state {
 	case stateDeckPick:
-		return []button{btnQuit}
+		return append(pageButtons(m.deckList.Paginator.TotalPages > 1), btnQuit)
 	case stateModePick:
 		if m.hasDefaultDeck {
 			return []button{btnQuit}
@@ -76,7 +76,7 @@ func (m *Model) applyButton() button {
 // listFooterButtons is the tallest footer the deck/mode pickers can show. The
 // list height is sized against it so it never depends on the buttons it decides.
 func listFooterButtons() []button {
-	return []button{btnBack, btnQuit}
+	return []button{btnPrevPage, btnNextPage, btnBack, btnQuit}
 }
 
 // renderButtons draws bordered 3-row buttons, wrapping to a new row when the

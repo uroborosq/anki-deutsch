@@ -30,6 +30,8 @@ const (
 	actToggle            // toggle the suggestion under the cursor
 	actApply             // apply the selected suggestions
 	actMenu              // return from the scan summary to the mode picker
+	actPrevPage          // previous page of the active list
+	actNextPage          // next page of the active list
 )
 
 // do executes an action on the current screen. Callers only pass actions that
@@ -90,6 +92,12 @@ func (m *Model) do(act action) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.spinner.Tick, applyCmd(m.svc, chosen))
 	case actMenu:
 		m.state = stateModePick
+		return m, nil
+	case actPrevPage:
+		m.page(-1)
+		return m, nil
+	case actNextPage:
+		m.page(1)
 		return m, nil
 	case actNone:
 	}
