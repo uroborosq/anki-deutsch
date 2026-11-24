@@ -253,125 +253,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleKey routes key presses to the active screen.
-func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch m.state {
-	case stateDeckPick:
-		if msg.Type == tea.KeyEnter {
-			if it, ok := m.deckList.SelectedItem().(listItem); ok {
-				m.deck = flashcard.DeckName(it.title)
-				m.state = stateModePick
-			}
-
-			return m, nil
-		}
-
-		var cmd tea.Cmd
-
-		m.deckList, cmd = m.deckList.Update(msg)
-
-		return m, cmd
-
-	case stateModePick:
-		switch msg.Type {
-		case tea.KeyEnter:
-			if it, ok := m.modeList.SelectedItem().(listItem); ok {
-				return m.startMode(it.title)
-			}
-
-			return m, nil
-		case tea.KeyEsc:
-			if !m.hasDefaultDeck {
-				m.state = stateDeckPick
-			}
-
-			return m, nil
-		}
-
-		var cmd tea.Cmd
-
-		m.modeList, cmd = m.modeList.Update(msg)
-
-		return m, cmd
-
-	case stateAddInput:
-		switch msg.Type {
-		case tea.KeyEnter:
-			lemma := strings.TrimSpace(m.input.Value())
-			if lemma == "" {
-				return m, nil
-			}
-
-			m.lastLemma = lemma
-			m.state = stateAddLoading
-
-			return m, tea.Batch(m.spinner.Tick, previewWordCmd(m.svc, lemma))
-		case tea.KeyCtrlE:
-			// Manual add: skip the dictionary and edit a blank card by hand.
-			lemma := strings.TrimSpace(m.input.Value())
-			if lemma == "" {
-				return m, nil
-			}
-
-			return m.enterManualEdit(lemma)
-		case tea.KeyCtrlU:
-			// Quickly clear the input field.
-			m.input.Reset()
-			return m, nil
-		case tea.KeyEsc:
-			m.input.Blur()
-			m.state = stateModePick
-
-			return m, nil
-		}
-
-		var cmd tea.Cmd
-
-		m.input, cmd = m.input.Update(msg)
-
-		return m, cmd
-
-	case stateAddPreview:
-		switch msg.String() {
-		case "enter", "y":
-			// Confirm: store the previewed note in Anki.
-			m.state = stateAddSaving
-			return m, tea.Batch(m.spinner.Tick, addNoteCmd(m.svc, m.deck, m.previewNote))
-		case "e":
-			// Edit: open the Front/Back fields seeded from the preview.
-			return m.enterEdit()
-		case "esc", "n":
-			// Cancel: discard the preview but keep the word in the input so it can
-			// be corrected and resubmitted.
-			return m.returnToInput(true)
-		}
-
-		return m, nil
-
-	case stateAddEdit:
-		return m.handleEditKey(msg)
-
-	case stateAddResult:
-		// Any key returns to the input. On failure (e.g. the word was not found)
-		// keep the word so it can be fixed; on success start fresh.
-		return m.returnToInput(m.lastErr != nil)
-
-	case stateScanList:
-		return m.handleScanKey(msg)
-
-	case stateScanSummary:
-		// Any key returns to the mode picker.
-		m.state = stateModePick
-		return m, nil
-
-	case stateAddLoading, stateAddSaving, stateScanLoading, stateApplyLoading:
-		// Ignore input while a Service call is in flight (quit handled above).
-		return m, nil
-	}
-
-	return m, nil
-}
-
 // startMode launches the chosen mode from the mode picker.
 func (m *Model) startMode(title string) (tea.Model, tea.Cmd) {
 	switch title {
@@ -436,46 +317,6 @@ func (m *Model) enterManualEdit(lemma string) (tea.Model, tea.Cmd) {
 	return m, m.focusEditField()
 }
 
-// handleEditKey drives the Front/Back editor. ctrl+s commits the edits back into
-// previewNote and returns to the preview; esc discards them; tab switches fields.
-func (m *Model) handleEditKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.Type {
-	case tea.KeyEsc:
-		m.editFront.Blur()
-		m.editBack.Blur()
-
-		// Manual entry has no preview to fall back to — go straight back to the
-		// word input, keeping the typed word so it can be retried.
-		if m.manualEdit {
-			return m.returnToInput(true)
-		}
-
-		m.state = stateAddPreview
-
-		return m, nil
-	case tea.KeyCtrlS:
-		m.previewNote.Front = strings.TrimSpace(m.editFront.Value())
-		m.previewNote.Back = strings.TrimRight(m.editBack.Value(), "\n")
-		m.editFront.Blur()
-		m.editBack.Blur()
-		m.state = stateAddPreview
-
-		return m, nil
-	case tea.KeyTab, tea.KeyShiftTab:
-		m.editFocus = 1 - m.editFocus
-		return m, m.focusEditField()
-	}
-
-	var cmd tea.Cmd
-	if m.editFocus == 0 {
-		m.editFront, cmd = m.editFront.Update(msg)
-	} else {
-		m.editBack, cmd = m.editBack.Update(msg)
-	}
-
-	return m, cmd
-}
-
 // focusEditField focuses the field named by editFocus and blurs the other,
 // returning the focused field's cursor-blink command.
 func (m *Model) focusEditField() tea.Cmd {
@@ -487,33 +328,6 @@ func (m *Model) focusEditField() tea.Cmd {
 	m.editFront.Blur()
 
 	return m.editBack.Focus()
-}
-
-// handleScanKey drives the suggestion review screen.
-func (m *Model) handleScanKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "up", "k":
-		if m.cursor > 0 {
-			m.cursor--
-		}
-	case "down", "j":
-		if m.cursor < len(m.suggestions)-1 {
-			m.cursor++
-		}
-	case " ":
-		if len(m.suggestions) > 0 && !m.suggestions[m.cursor].Skipped {
-			m.selected[m.cursor] = !m.selected[m.cursor]
-		}
-	case "a":
-		chosen := m.chosenSuggestions()
-		m.state = stateApplyLoading
-
-		return m, tea.Batch(m.spinner.Tick, applyCmd(m.svc, chosen))
-	case "esc":
-		m.state = stateModePick
-	}
-
-	return m, nil
 }
 
 // chosenSuggestions returns the selected, non-skipped suggestions to apply.

@@ -1,0 +1,171 @@
+package tui
+
+import (
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"anki/internal/flashcard"
+)
+
+// action is a user intent, independent of how it was triggered. Key presses
+// (keys.go) and taps (mouse.go) are both translated into actions and executed by
+// do, so a key and its button can never behave differently.
+type action int
+
+const (
+	actNone       action = iota
+	actSelect            // confirm the highlighted deck/mode list item
+	actBack              // go back / cancel on the current screen
+	actQuit              // leave the program
+	actLookup            // look the typed word up in the dictionary
+	actManual            // skip the dictionary and edit a blank card
+	actClear             // clear the word input
+	actAdd               // write the previewed note to Anki
+	actEdit              // open the editor seeded from the preview
+	actSave              // commit the editor back into the preview
+	actFocusFront        // focus the Front field of the editor
+	actFocusBack         // focus the Back field of the editor
+	actNextWord          // leave the result screen for the next word
+	actToggle            // toggle the suggestion under the cursor
+	actApply             // apply the selected suggestions
+	actMenu              // return from the scan summary to the mode picker
+)
+
+// do executes an action on the current screen. Callers only pass actions that
+// are valid for the current state (keyAction and buttons guarantee that).
+func (m *Model) do(act action) (tea.Model, tea.Cmd) {
+	switch act {
+	case actQuit:
+		return m, tea.Quit
+	case actSelect:
+		return m.selectCurrent()
+	case actBack:
+		return m.back()
+	case actLookup:
+		return m.lookup()
+	case actManual:
+		lemma := strings.TrimSpace(m.input.Value())
+		if lemma == "" {
+			return m, nil
+		}
+
+		return m.enterManualEdit(lemma)
+	case actClear:
+		m.input.Reset()
+		return m, nil
+	case actAdd:
+		m.state = stateAddSaving
+		return m, tea.Batch(m.spinner.Tick, addNoteCmd(m.svc, m.deck, m.previewNote))
+	case actEdit:
+		return m.enterEdit()
+	case actSave:
+		return m.saveEdit()
+	case actFocusFront:
+		m.editFocus = 0
+		return m, m.focusEditField()
+	case actFocusBack:
+		m.editFocus = 1
+		return m, m.focusEditField()
+	case actNextWord:
+		// On failure (e.g. the word was not found) keep the word so it can be
+		// fixed; on success start fresh.
+		return m.returnToInput(m.lastErr != nil)
+	case actToggle:
+		m.toggleCurrent()
+		return m, nil
+	case actApply:
+		chosen := m.chosenSuggestions()
+		m.state = stateApplyLoading
+
+		return m, tea.Batch(m.spinner.Tick, applyCmd(m.svc, chosen))
+	case actMenu:
+		m.state = stateModePick
+		return m, nil
+	case actNone:
+	}
+
+	return m, nil
+}
+
+// selectCurrent confirms the highlighted item of the deck or mode picker.
+func (m *Model) selectCurrent() (tea.Model, tea.Cmd) {
+	switch m.state {
+	case stateDeckPick:
+		if it, ok := m.deckList.SelectedItem().(listItem); ok {
+			m.deck = flashcard.DeckName(it.title)
+			m.state = stateModePick
+		}
+	case stateModePick:
+		if it, ok := m.modeList.SelectedItem().(listItem); ok {
+			return m.startMode(it.title)
+		}
+	default:
+	}
+
+	return m, nil
+}
+
+// back leaves the current screen for the previous one.
+func (m *Model) back() (tea.Model, tea.Cmd) {
+	switch m.state {
+	case stateModePick:
+		if !m.hasDefaultDeck {
+			m.state = stateDeckPick
+		}
+	case stateAddInput:
+		m.input.Blur()
+		m.state = stateModePick
+	case stateAddPreview:
+		// Discard the preview but keep the word so it can be corrected.
+		return m.returnToInput(true)
+	case stateAddEdit:
+		m.editFront.Blur()
+		m.editBack.Blur()
+
+		// Manual entry has no preview to fall back to — go straight back to the
+		// word input, keeping the typed word so it can be retried.
+		if m.manualEdit {
+			return m.returnToInput(true)
+		}
+
+		m.state = stateAddPreview
+	case stateScanList:
+		m.state = stateModePick
+	default:
+	}
+
+	return m, nil
+}
+
+// lookup submits the typed word to the dictionary.
+func (m *Model) lookup() (tea.Model, tea.Cmd) {
+	lemma := strings.TrimSpace(m.input.Value())
+	if lemma == "" {
+		return m, nil
+	}
+
+	m.lastLemma = lemma
+	m.state = stateAddLoading
+
+	return m, tea.Batch(m.spinner.Tick, previewWordCmd(m.svc, lemma))
+}
+
+// saveEdit commits the editor fields into previewNote and returns to the preview.
+func (m *Model) saveEdit() (tea.Model, tea.Cmd) {
+	m.previewNote.Front = strings.TrimSpace(m.editFront.Value())
+	m.previewNote.Back = strings.TrimRight(m.editBack.Value(), "\n")
+	m.editFront.Blur()
+	m.editBack.Blur()
+	m.state = stateAddPreview
+
+	return m, nil
+}
+
+// toggleCurrent flips the selection of the suggestion under the cursor; skipped
+// suggestions cannot be selected.
+func (m *Model) toggleCurrent() {
+	if len(m.suggestions) > 0 && !m.suggestions[m.cursor].Skipped {
+		m.selected[m.cursor] = !m.selected[m.cursor]
+	}
+}
