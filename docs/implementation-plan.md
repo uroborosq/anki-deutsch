@@ -210,6 +210,7 @@ table-тестами на этих фейках.
 - `github.com/charmbracelet/bubbletea`
 - `github.com/charmbracelet/bubbles` (`textinput`, `list`, `spinner`)
 - `github.com/charmbracelet/lipgloss`
+- `github.com/lrstanley/bubblezone` — зоны касаний (координаты отрисованных кнопок и строк)
 
 Файлы пакета `internal/tui`:
 
@@ -223,10 +224,48 @@ table-тестами на этих фейках.
     `warn`/`skipped` (жёлтый);
   - цвет рода для существительных: der/die/das — три разных
     `lipgloss.AdaptiveColor`;
-  - акценты: заголовок, выбранный пункт `list`, активный `textinput`, подсказки
-    горячих клавиш.
+  - акценты: заголовок, выбранный пункт `list`, активный `textinput`, рамка
+    кнопок и клавиши в них (`Button`, `ButtonKey`).
   - Цвета — `lipgloss.AdaptiveColor` (тёмная/светлая тема). lipgloss сам уважает
     `NO_COLOR` и не-TTY → монохромная деградация без доп. кода.
+- `actions.go` — тип `action` (`actSelect`, `actBack`, `actQuit`, `actLookup`,
+  `actManual`, `actClear`, `actAdd`, `actEdit`, `actSave`, `actFocusFront`,
+  `actFocusBack`, `actNextWord`, `actToggle`, `actApply`, `actMenu`, `actPrevPage`,
+  `actNextPage`) и `Model.do`: вся логика переходов. Клавиши и касания только
+  переводят событие в действие, поэтому клавиша и кнопка не расходятся. Кнопки `Back` и
+  `Cancel` обе вызывают `actBack`. `do` игнорирует `actAdd` вне предпросмотра и
+  `actApply` вне списка дополнений: только они пишут в Anki.
+- `keys.go` — `keyAction` (клавиша → действие для текущего экрана) и `forwardKey`
+  (остальное — в активный компонент).
+- `buttons.go` — `button`, `Model.buttons()` (кнопки текущего экрана — единственный
+  источник и для отрисовки, и для проверки попадания), `renderButtons` (рамка, перенос
+  по ширине, каждая кнопка — зона `btn-<id>`), `deckFooterButtons` /
+  `modeFooterButtons` (самые высокие футеры выбора deck и режима), `resizeLists`.
+- `mouse.go` — `handleMouse` и `hitTest(msg) (target, bool)`; `target{zone, act,
+  before}`, где `before` — необязательный предшаг (например, выбрать тапнутую строку).
+  Тап — нажатие левой кнопки и отпускание (левой или `none` для X10) в одной зоне;
+  если зоны нажатия и отпускания различаются, ничего не происходит. Отпускание без
+  нажатия засчитывается. Проверяются кнопки текущего экрана, затем только видимые
+  строки списков (`deck-row-<i>`, `mode-row-<i>` — текущая страница; `scan-row-<i>` —
+  окно) и поля редактора (`field-front`, `field-back`); колесо двигает курсор.
+- `lists.go` — `zoneDelegate` (обёртка над `list.DefaultDelegate`: строка дополняется
+  до ширины списка и помечается зоной, поэтому тапается вся строка), `pageButtons`,
+  листание (`page`) и прокрутка (`scroll`).
+- `scanlist.go` — окно строк списка дополнений (`scanWindow`, `scanOffset`,
+  `scanFooterButtons`, `clampScanOffset`). Строка выводится в одну строку экрана
+  (переводы строк и табуляции — пробелы) и обрезается по ширине окна.
+
+Модель держит собственный `*zone.Manager`; `View` = `zones.Scan(clipToHeight(render(),
+height))`. Bubble Tea отбрасывает верхние строки вида, не влезающего в окно, поэтому
+зоны считаются по уже обрезанному виду, иначе на низком окне (например, при открытой
+экранной клавиатуре) тапы промахиваются. Каждая прокручиваемая область рассчитывается по
+своему самому высокому возможному футеру: deck — Prev, Next, Quit; режим — Prev, Next,
+Back, Quit; дополнения — Prev, Next, Apply с самым широким счётчиком, Back. Поэтому
+высота не зависит от кнопок, которые сама определяет, а окно дополнений не меняется
+при отметке строк. Листание дополнений сдвигает окно и курсор на высоту окна; при
+росте окна смещение подтягивается назад, чтобы сверху не оставалось скрытых строк.
+`cmd/anki` запускает программу с `tea.WithMouseCellMotion()`.
+Фильтрация списка deck (`/`) отключена (`SetFilteringEnabled(false)`).
 
 Состояния и переходы (`state`):
 
@@ -244,7 +283,7 @@ table-тестами на этих фейках.
    `stateAddPreview`, по `lookupErrMsg` → `stateAddResult` с ошибкой.
 5. `stateAddPreview` — рендер будущей карточки (Front/Back/tags); `Enter`/`y` →
    подтвердить → add-cmd (`AddNote`) → `stateAddSaving`; `Esc`/`n` → отмена →
-   `stateAddInput`.
+   `stateAddInput` (кнопки `Add`/`Edit`/`Cancel`).
 6. `stateAddSaving` — `spinner` («Adding»); по `addDoneMsg`/`addErrMsg` →
    `stateAddResult`.
 7. `stateAddResult` — итог (id заметки или ошибка); любая клавиша → `stateAddInput`.
@@ -253,8 +292,8 @@ table-тестами на этих фейках.
 
 8. `stateScanLoading` — `spinner`; на входе запускает scan-cmd
    (`deckbuilder.ScanDeck`); по `scanDoneMsg` → `stateScanList`.
-9. `stateScanList` — `list` с чекбоксами (предложенные дополнения);
-   `space` — отметить/снять, `a` — применить выбранные (apply-cmd) →
+9. `stateScanList` — список с чекбоксами и окном прокрутки (предложенные дополнения);
+   тап по строке или `space` — отметить/снять, `a` — применить выбранные (apply-cmd) →
    `stateApplyLoading`, `Esc` → `stateModePick`.
 10. `stateApplyLoading` — `spinner`; по `applyDoneMsg` → `stateScanSummary`.
 11. `stateScanSummary` — итог (обновлено/пропущено) → `stateModePick`.
@@ -278,7 +317,7 @@ Composition root — единственное место, где сходятс�
   `lexicon/wiktionary` адаптер (`Dictionary`), затем `deckbuilder/usecase` сервис с этими
   портами.
 - Собрать `tui` model с инъекцией сервиса `deckbuilder/usecase`.
-- `tea.NewProgram(model).Run()`.
+- `tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()`.
 
 ## 7. Тесты
 

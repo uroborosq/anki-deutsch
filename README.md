@@ -20,6 +20,10 @@ add-on.
     adding many words.
 - **Meaningful color** — status (success/error/skipped), gender (der/die/das),
   and UI accents. Degrades to monochrome on non-TTY or under `NO_COLOR`.
+- **Touch-friendly** — every action is a tappable button, so the TUI works on a
+  touch screen with a simple on-screen keyboard (no Ctrl/Esc/Tab needed). Needs a
+  terminal that reports touch as mouse clicks (e.g. alacritty ≥ 0.14); hold Shift
+  to select text with the mouse.
 
 ## Card format
 
