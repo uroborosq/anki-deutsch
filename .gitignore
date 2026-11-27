@@ -1,2 +1,5 @@
 # Built binaries (produced by install.ps1 / go build)
 /bin/
+# makepkg working dirs and built packages
+/packaging/arch/_build/
+/packaging/arch/*.pkg.tar.*

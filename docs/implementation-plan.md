@@ -23,6 +23,7 @@ DDD-разделение на ограниченные поддомены. **К�
 ```
 cmd/anki/                 # composition root: флаги, сборка зависимостей, запуск
 cmd/wikt-import/          # разовый импорт: сырой дамп kaikki -> компактный JSONL
+packaging/arch/           # PKGBUILD: пакет для Arch (бинарь + офлайн-словарь)
 internal/
   lexicon/                # ПОДДОМЕН — корень: только МОДЕЛЬ
     word.go               #   Word, PartOfSpeech, Gender, грам. value objects
@@ -315,11 +316,27 @@ Composition root — единственное место, где сходятс�
   `-anki` (`http://localhost:8765`), `-deck` (`DEUTSCH`), `-model` (`Простая`),
   `-dict` (`data/de-compact.jsonl`). Если файла дампа нет — мягкий фолбэк на live
   Wiktionary API (не ошибка), с сообщением в stderr.
+  `defaultDictPath` — `var`, а не `const`: пакетная сборка вшивает установленный
+  путь через `-ldflags "-X main.defaultDictPath=..."`.
 - Создать `slog.Logger`, `ankiconnect` клиент → `flashcard/anki` адаптер (`Cards`),
   `lexicon/wiktionary` адаптер (`Dictionary`), затем `deckbuilder/usecase` сервис с этими
   портами.
 - Собрать `tui` model с инъекцией сервиса `deckbuilder/usecase`.
 - `tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()`.
+
+### Пакет для Arch Linux (`packaging/arch/PKGBUILD`)
+
+Таргет `task package:arch` запускает `makepkg -i` (сборка + установка через
+`pacman -U`, спросит sudo) над локальным PKGBUILD, который
+собирает пакет прямо из текущего чекаута (`source=()`, репо = `$startdir/../..`):
+
+- бинарь `cmd/anki` → `/usr/bin/anki-deutsch` (имя `anki` занято самим Anki);
+- `data/de-compact.jsonl` → `/usr/share/anki-deutsch/de-compact.jsonl`, путь вшит в
+  `defaultDictPath` через `-X`; без дампа таргет и `prepare()` падают с подсказкой;
+- `pkgver` = `r<число коммитов>.<short sha>`; `check()` гоняет `go test ./...`.
+
+`BUILDDIR` указывает на `packaging/arch/_build`: каталоги с `_` Go пропускает в
+`./...`, иначе `go build/test ./...` спотыкается о `src/`/`pkg/` makepkg.
 
 ## 7. Тесты
 

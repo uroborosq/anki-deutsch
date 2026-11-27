@@ -29,10 +29,14 @@ import (
 // DEUTSCH deck, its "Простая" note type, and the offline kaikki dump produced by
 // cmd/wikt-import. Any can be overridden by the matching flag.
 const (
-	defaultDeck     = "DEUTSCH"
-	defaultModel    = "Простая"
-	defaultDictPath = "data/de-compact.jsonl"
+	defaultDeck  = "DEUTSCH"
+	defaultModel = "Простая"
 )
+
+// defaultDictPath is a var, not a const, so packaged builds can bake in the
+// installed location via -ldflags "-X main.defaultDictPath=..." (the Arch
+// package points it at /usr/share/anki-deutsch/de-compact.jsonl).
+var defaultDictPath = "data/de-compact.jsonl"
 
 func main() {
 	ankiURL := flag.String("anki", "http://localhost:8765", "AnkiConnect base URL")

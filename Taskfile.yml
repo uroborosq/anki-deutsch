@@ -24,6 +24,16 @@ tasks:
     cmds:
       - powershell -NoProfile -ExecutionPolicy Bypass -File uninstall.ps1 {{.CLI_ARGS}}
 
+  package:arch:
+    desc: Build an Arch Linux package (binary + offline dictionary) into packaging/arch and install it
+    dir: packaging/arch
+    preconditions:
+      - sh: test -f ../../data/de-compact.jsonl
+        msg: "data/de-compact.jsonl is missing — build it with: go run ./cmd/wikt-import -in <kaikki dump> -out data/de-compact.jsonl"
+    cmds:
+      # BUILDDIR under a "_" dir so `go ... ./...` skips makepkg's src/pkg trees.
+      - BUILDDIR="$PWD/_build" makepkg -fi --cleanbuild {{.CLI_ARGS}}
+
   lint:
     desc: Vet and check formatting
     cmds:

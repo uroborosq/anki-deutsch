@@ -1,0 +1,53 @@
+# Local PKGBUILD: builds the package straight from this repository checkout,
+# bundling the offline dictionary (data/de-compact.jsonl, produced by
+# cmd/wikt-import). Build it via `task package:arch` from the repo root.
+pkgname=anki-deutsch
+pkgver=r25.860fc8e
+pkgrel=1
+pkgdesc='TUI that turns German words into Anki flashcards via AnkiConnect (with offline Wiktionary dictionary)'
+arch=('x86_64' 'aarch64')
+url='https://git.sr.ht/~foosoft/anki-connect'
+license=('custom')
+depends=('glibc')
+makedepends=('go' 'git')
+options=('!debug')
+source=()
+
+_repo="$(realpath "$startdir/../..")"
+_dict="$_repo/data/de-compact.jsonl"
+
+pkgver() {
+  cd "$_repo"
+  printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  if [[ ! -f "$_dict" ]]; then
+    error "Offline dictionary not found: $_dict"
+    plain "Build it first: go run ./cmd/wikt-import -in <kaikki dump> -out data/de-compact.jsonl"
+    return 1
+  fi
+}
+
+build() {
+  cd "$_repo"
+  export CGO_CPPFLAGS="${CPPFLAGS}"
+  export CGO_CFLAGS="${CFLAGS}"
+  export CGO_CXXFLAGS="${CXXFLAGS}"
+  export CGO_LDFLAGS="${LDFLAGS}"
+  export GOFLAGS="-buildmode=pie -trimpath -mod=readonly -modcacherw"
+  go build \
+    -ldflags "-linkmode=external -X main.defaultDictPath=/usr/share/$pkgname/de-compact.jsonl" \
+    -o "$srcdir/$pkgname" ./cmd/anki
+}
+
+check() {
+  cd "$_repo"
+  go test ./...
+}
+
+package() {
+  install -Dm755 "$srcdir/$pkgname" "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 "$_dict" "$pkgdir/usr/share/$pkgname/de-compact.jsonl"
+  install -Dm644 "$_repo/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

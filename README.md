@@ -86,6 +86,23 @@ The offline source avoids Wikimedia's `HTTP 429` on bulk adds.
 3. Run `cmd/anki` — it picks up `data/de-compact.jsonl` automatically. The raw
    dump can be deleted afterward.
 
+## Arch Linux package
+
+`task package:arch` builds a pacman package from the current checkout into
+`packaging/arch/` (via `packaging/arch/PKGBUILD` and `makepkg`) and installs it
+right away (`makepkg -i`, asks for the sudo password). It bundles the
+offline dictionary, so build `data/de-compact.jsonl` first (see above).
+
+```sh
+task package:arch
+anki-deutsch
+```
+
+The package installs the binary as `/usr/bin/anki-deutsch` (not `anki`, to avoid
+clashing with Anki itself) and the dump as
+`/usr/share/anki-deutsch/de-compact.jsonl`; the binary's `-dict` default points
+there. Extra `makepkg` flags go after `--`, e.g. `task package:arch -- --nocheck`.
+
 ## Project layout
 
 Standard Go layout (`cmd` / `internal` / `pkg`) with a DDD split into bounded
@@ -94,6 +111,7 @@ subdomains — each owns its own model; adapters and use-cases live in subpackag
 ```
 cmd/anki/                 composition root: flags, wiring, run
 cmd/wikt-import/          one-shot: raw kaikki dump -> compact JSONL
+packaging/arch/           PKGBUILD: Arch package (binary + offline dictionary)
 
 internal/
   lexicon/                model: Word, PartOfSpeech, Gender, grammar value objects
