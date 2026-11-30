@@ -12,15 +12,41 @@ import (
 )
 
 // Client is an offline lexicon.Dictionary that answers lookups from a compact
-// dump produced by cmd/wikt-import: one JSON-encoded lexicon.Word per line.
-// The whole (trimmed) set is held in memory keyed by lemma.
+// dump produced by cmd/wikt-import. The dump comes in two formats, told apart
+// by the file header:
+//
+//   - JSONL: one JSON-encoded lexicon.Word per line; the whole set is held in
+//     memory keyed by lemma.
+//   - SQLite: queried on demand, nothing is loaded up front — for phones,
+//     where the in-memory form costs too much heap and startup time.
 type Client struct {
 	exact  map[string]*lexicon.Word
 	folded map[string]*lexicon.Word // lowercased fallback for casing drift
+
+	db *sqliteStore // set instead of the maps for an SQLite dump
 }
 
-// Open loads a compact dump into memory. The first entry for a lemma wins.
+// Open opens a compact dump, SQLite or JSONL. Call Close when done.
 func Open(path string) (*Client, error) {
+	sqlite, err := isSQLite(path)
+	if err != nil {
+		return nil, fmt.Errorf("wiktextract: open dump: %w", err)
+	}
+
+	if sqlite {
+		db, err := openSQLite(path)
+		if err != nil {
+			return nil, err
+		}
+
+		return &Client{db: db}, nil
+	}
+
+	return openJSONL(path)
+}
+
+// openJSONL loads a JSONL dump into memory. The first entry for a lemma wins.
+func openJSONL(path string) (*Client, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("wiktextract: open dump: %w", err)
@@ -55,13 +81,32 @@ func Open(path string) (*Client, error) {
 	return c, nil
 }
 
-// Len reports how many lemmas were loaded.
-func (c *Client) Len() int { return len(c.exact) }
+// Len reports how many lemmas the dump holds.
+func (c *Client) Len() int {
+	if c.db != nil {
+		return c.db.count
+	}
+
+	return len(c.exact)
+}
+
+// Close releases the dump. It is a no-op for an in-memory JSONL dump.
+func (c *Client) Close() error {
+	if c.db != nil {
+		return c.db.close()
+	}
+
+	return nil
+}
 
 // Lookup returns the word for lemma, trying an exact match first and a
 // case-insensitive fallback second (German nouns are capitalized, but cards in
 // the wild often aren't). Returns lexicon.ErrNotFound when absent.
-func (c *Client) Lookup(_ context.Context, lemma string) (*lexicon.Word, error) {
+func (c *Client) Lookup(ctx context.Context, lemma string) (*lexicon.Word, error) {
+	if c.db != nil {
+		return c.db.find(ctx, lemma)
+	}
+
 	if w, ok := c.exact[lemma]; ok {
 		return w, nil
 	}

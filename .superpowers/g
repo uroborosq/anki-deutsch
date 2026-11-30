@@ -1,0 +1,7 @@
+#!/bin/sh
+# G <gradle args>: run the Android build quietly, print the verdict lines.
+cd /home/uroborosq/desktop/anki-deutsch
+export JAVA_HOME=/usr/lib/jvm/java-21-openjdk ANDROID_HOME=/opt/android-sdk
+gradle -q -p android "$@" > .superpowers/g.log 2>&1; rc=$?
+grep -E "^e: |^w: |FAILED|BUILD|Test.*>|tests completed|AssertionError|expected:|Exception" .superpowers/g.log | sed "s|file:///home/uroborosq/desktop/anki-deutsch/android/app/src/||" | head -${GLINES:-25}
+echo "exit=$rc"

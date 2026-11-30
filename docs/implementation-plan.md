@@ -22,7 +22,7 @@ DDD-разделение на ограниченные поддомены. **К�
 
 ```
 cmd/anki/                 # composition root: флаги, сборка зависимостей, запуск
-cmd/wikt-import/          # разовый импорт: сырой дамп kaikki -> компактный JSONL
+cmd/wikt-import/          # разовый импорт: сырой дамп kaikki -> компактный JSONL или SQLite
 packaging/arch/           # PKGBUILD: пакет для Arch (бинарь + офлайн-словарь)
 internal/
   lexicon/                # ПОДДОМЕН — корень: только МОДЕЛЬ
@@ -90,15 +90,31 @@ mobile/                   # Android: composition root + фасад для gomobi
   - определения — глоссы `senses[].glosses` (без form-of-значений), русский —
     `translations[]` с `lang_code:"ru"`. И то и другое ограничено (3 значения,
     6 переводов), чтобы карточка не разрасталась.
-- `Open(path)` грузит компактный дамп в память (`map[lemma]Word`), `Lookup`
-  делает точное совпадение, затем фолбэк по lower-case (леммы на карточках бывают
-  не в том регистре). Возвращает `lexicon.ErrNotFound`, когда слова нет.
-- `cmd/wikt-import -in raw.jsonl -out compact.jsonl` — разово стримит сырой дамп
-  (поддержка `.gz`/`.bz2`), прогоняет `ParseEntry`, пишет компактный JSONL
-  (json от `lexicon.Word`, по одной лемме). Это убирает 3 ГБ форм/примеров и
-  делает старт быстрым.
+- Компактный дамп бывает двух форматов, `Open(path)` различает их по заголовку файла
+  (`SQLite format 3\0`):
+  - **JSONL** — json от `lexicon.Word`, по одной лемме на строку; грузится в память
+    целиком (`map[lemma]Word`). Формат по умолчанию для десктопа.
+  - **SQLite** — таблица `words(id, lemma UNIQUE, folded, data)` + индекс
+    `(folded, id)`, `PRAGMA user_version = 1`; `data` — тот же json, `folded` —
+    `strings.ToLower(lemma)`, посчитанный в Go (`lower()` в SQLite сворачивает только
+    ASCII и потеряет Ä/Ö/Ü). Файл открывается read-only + immutable (никаких
+    журналов рядом), запросы идут по требованию, в память ничего не грузится — это
+    формат для Android (§7), где in-memory вариант стоит ~74 МБ кучи. Файл с другим
+    `user_version` отклоняется с понятной ошибкой. Драйвер — `modernc.org/sqlite`
+    (чистый Go: без cgo на десктопе/Windows, кросс-компилируется под Android).
+- `Lookup` в обоих форматах: точное совпадение, затем фолбэк по lower-case (леммы на
+  карточках бывают не в том регистре); при нескольких кандидатах выигрывает первая
+  запись дампа. Возвращает `lexicon.ErrNotFound`, когда слова нет. `Close()`
+  закрывает SQLite (для JSONL — no-op).
+- `cmd/wikt-import -in raw.jsonl -out <файл>` — разово стримит сырой дамп
+  (поддержка `.gz`/`.bz2`), прогоняет `ParseEntry` и пишет компактный дамп (по одной
+  лемме). Формат — по суффиксу `-out`: `.sqlite`/`.db` → SQLite
+  (`wiktextract.CreateSQLite` → `Add` → `Close`, одна транзакция), иначе JSONL. Флаг
+  `-compact` — вход уже компактный JSONL, а не сырой дамп: конвертация
+  `de-compact.jsonl` → `de-compact.sqlite` без скачивания 3 ГБ. При ошибке
+  недописанный выходной файл удаляется.
 
-Выбор источника — флаг `cmd/anki -dict <compact.jsonl>`; по умолчанию указывает
+Выбор источника — флаг `cmd/anki -dict <дамп>` (JSONL или SQLite); по умолчанию указывает
 на `data/de-compact.jsonl`, при отсутствии файла — фолбэк на live API.
 
 (Порт `Dictionary`, который реализует адаптер, объявлен в `deckbuilder/usecase` — см. §4.)
@@ -415,6 +431,9 @@ Android-аналог `cmd/anki` + `internal/tui`: composition root и единс
 
 Unit-тесты лежат рядом с кодом в каждом пакете (`testdata/` для фикстур):
 
+- `internal/lexicon/wiktextract` — SQLite-дамп: точный/регистронезависимый поиск
+  (в т. ч. не-ASCII), «первая запись выигрывает», версия схемы, отмена `ctx`;
+  `cmd/wikt-import` — выбор формата по суффиксу и `-compact`.
 - `internal/lexicon/wiktextract` — `ParseEntry` на реальных JSON-фикстурах kaikki
   (существительное с/без Plural, глагол, прилагательное), `Client.Open`+`Lookup`
   на компактном дампе.

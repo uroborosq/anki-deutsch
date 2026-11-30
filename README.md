@@ -86,6 +86,19 @@ The offline source avoids Wikimedia's `HTTP 429` on bulk adds.
 3. Run `cmd/anki` — it picks up `data/de-compact.jsonl` automatically. The raw
    dump can be deleted afterward.
 
+The compact dump comes in two formats, chosen by the `-out` suffix and detected
+automatically when read:
+
+- `.jsonl` — loaded into memory at startup (the desktop default);
+- `.sqlite` / `.db` — queried on demand, nothing is loaded up front. This is what
+  the Android app uses.
+
+An existing JSONL dump converts without the 3 GB download:
+
+```sh
+go run ./cmd/wikt-import -compact -in data/de-compact.jsonl -out data/de-compact.sqlite
+```
+
 ## Arch Linux package
 
 `task package:arch` builds a pacman package from the current checkout into
