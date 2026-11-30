@@ -3,6 +3,10 @@
 # List tasks: task --list
 version: "3"
 
+vars:
+  # JDK for the Android Gradle build; override when it lives elsewhere.
+  ANDROID_JAVA_HOME: '{{.ANDROID_JAVA_HOME | default "/usr/lib/jvm/java-21-openjdk"}}'
+
 tasks:
   run:
     desc: Run the Anki TUI
@@ -76,3 +80,27 @@ tasks:
   check:
     desc: Build, lint and test
     deps: [build, lint, test]
+
+  # The Android app is built with the system Gradle on JDK 21 (the default JDK
+  # may be newer than Gradle/AGP support) against the packaged SDK.
+  android:aar:
+    desc: Build the Go core and copy it into the Android project
+    deps: [mobile:aar]
+    cmds:
+      - mkdir -p android/app/libs
+      - cp bin/ankideutsch.aar android/app/libs/ankideutsch.aar
+
+  android:test:
+    desc: Run the Android app's JVM unit tests
+    env:
+      JAVA_HOME: '{{.ANDROID_JAVA_HOME}}'
+    cmds:
+      - gradle -p android :app:testDebugUnitTest
+
+  android:apk:
+    desc: Build the debug APK (android/app/build/outputs/apk/debug/app-debug.apk)
+    deps: [android:aar]
+    env:
+      JAVA_HOME: '{{.ANDROID_JAVA_HOME}}'
+    cmds:
+      - gradle -p android :app:assembleDebug

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- A flashcard with the three stripes of the German flag. -->
+    <path android:fillColor="#FFFFFF" android:pathData="M8,6h32a4,4 0,0 1,4 4v28a4,4 0,0 1,-4 4h-32a4,4 0,0 1,-4 -4v-28a4,4 0,0 1,4 -4z" />
+    <path android:fillColor="#212121" android:pathData="M10,13h28v6h-28z" />
+    <path android:fillColor="#D32F2F" android:pathData="M10,21h28v6h-28z" />
+    <path android:fillColor="#FBC02D" android:pathData="M10,29h28v6h-28z" />
+</vector>

@@ -1,0 +1,7 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+# The Go core, copied from bin/ by `task android:aar`.
+/app/libs/*.aar
+/app/libs/*.jar

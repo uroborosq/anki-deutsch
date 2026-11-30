@@ -6,7 +6,7 @@
 
 **Architecture:** One Gradle module `android/app`. Kotlin implements the Go `Bridge` on top of AnkiDroid's ContentProvider; all AnkiDroid access sits behind a small `AnkiStore` interface so the bridge logic is JVM-testable with a fake. The UI is a single Activity with a `MainViewModel` state machine (pure Kotlin, tested against a fake `Core`) rendered by Jetpack Compose; the Go `App` is hidden behind the `Core` interface.
 
-**Tech Stack:** Kotlin 2.4.21 (AGP built-in Kotlin), AGP 9.5.3, system Gradle 9.9 (Arch `gradle` package, no wrapper), JDK 21, Compose BOM 2026.11.01 + Material 3, kotlinx-coroutines 1.11.0, AnkiDroid API `com.github.ankidroid:Anki-Android:api-v1.1.0` (JitPack), JUnit 4, gomobile `.aar` from `task mobile:aar`.
+**Tech Stack:** Kotlin 2.4.21 (AGP built-in Kotlin), AGP 9.5.3, system Gradle 9.9 (Arch `gradle` package, no wrapper), JDK 21, Compose BOM 2026.09.00 + Material 3, kotlinx-coroutines 1.11.0, AnkiDroid API `com.github.ankidroid:Anki-Android:api-v1.1.0` (JitPack), JUnit 4, gomobile `.aar` from `task mobile:aar`.
 
 **Spec:** `docs/implementation-plan.md` §7 "Kotlin-приложение" and `docs/functional-spec.md` "Android-версия" (plus "Поведение интерфейса (TUI)" and "Формат карточки", which the Android screens mirror).
 
