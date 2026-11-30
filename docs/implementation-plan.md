@@ -525,6 +525,17 @@ opened», работа продолжается на live Wiktionary, загру
 `compileSdk`. Задачи: `task android:aar`, `task android:test`, `task android:apk`
 (JDK задаётся переменной `ANDROID_JAVA_HOME`).
 
+Релиз: тип сборки `release` — R8-минификация (`proguard-rules.pro` сохраняет `go.**`
+и `ankideutsch.**`: нативная библиотека ищет классы по именам через JNI), APK на
+каждый ABI + universal (сплиты включаются только для release-задач, чтобы у
+debug-сборки осталось одно имя файла). Подпись — из `android/keystore.properties`
+(вне git); без файла сборка даёт неподписанные APK. `versionName`/`versionCode`
+передаются свойствами Gradle. `.github/workflows/release.yml` по тегу `vX.Y.Z`
+ставит компоненты SDK/NDK, гоняет тесты, собирает ядро и приложение, подписывает
+ключом из секретов репозитория (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`) и публикует
+GitHub-релиз; `versionCode = major·10⁶ + minor·10³ + patch`. Один ключ + растущий
+`versionCode` — условие установки обновления поверх старой версии.
+
 ## 8. Тесты
 
 Unit-тесты лежат рядом с кодом в каждом пакете (`testdata/` для фикстур):

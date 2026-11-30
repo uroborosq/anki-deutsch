@@ -104,3 +104,11 @@ tasks:
       JAVA_HOME: '{{.ANDROID_JAVA_HOME}}'
     cmds:
       - gradle -p android :app:assembleDebug
+
+  android:release:
+    desc: Build the release APKs, one per ABI + universal (android/app/build/outputs/apk/release/)
+    deps: [android:aar]
+    env:
+      JAVA_HOME: '{{.ANDROID_JAVA_HOME}}'
+    cmds:
+      - gradle -p android :app:assembleRelease

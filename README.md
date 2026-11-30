@@ -138,6 +138,28 @@ packages `android-sdk-cmdline-tools-latest android-sdk-platform-tools
 android-sdk-build-tools android-platform android-ndk`. `gomobile`/`gobind` are
 pinned as module tools in `go.mod` — no global install.
 
+### Releases
+
+Ready-made APKs are attached to the GitHub releases: `arm64-v8a` for phones,
+`universal` if unsure. A release is cut by pushing a tag — from any machine, no
+Android toolchain needed:
+
+```sh
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+`.github/workflows/release.yml` then builds the Go core and the app, signs the
+APKs with the release key stored in the repository secrets (`KEYSTORE_BASE64`,
+`KEYSTORE_PASSWORD`) and publishes the release. All releases share that key and
+the version code grows with the tag, so each one installs over the previous
+without uninstalling. **Keep a backup of the key** (`release.jks` and its
+password): if it is lost, existing installs can never be updated again, only
+reinstalled.
+
+To build signed APKs locally instead, put `storeFile`, `storePassword`,
+`keyAlias` and `keyPassword` into `android/keystore.properties` (git-ignored) and
+run `task android:release`.
+
 The offline dictionary is not part of the APK. The app looks words up in live
 Wiktionary until you tap *Download offline dictionary*, which fetches
 `de-compact.sqlite.gz` from the latest GitHub release of this repository. To

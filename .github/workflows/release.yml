@@ -1,0 +1,95 @@
+# Pushing a tag vMAJOR.MINOR.PATCH builds the Android app, signs it with the
+# release key kept in the repository secrets and publishes a GitHub release
+# with one APK per ABI. Every release is signed with the same key, so each one
+# installs over the previous one without uninstalling.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: write
+
+env:
+  NDK_VERSION: 30.0.16248370
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from the tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          IFS=. read -r major minor patch <<<"$version"
+          # Monotonic as long as minor and patch stay below 1000.
+          echo "VERSION_NAME=$version" >>"$GITHUB_ENV"
+          echo "VERSION_CODE=$((major * 1000000 + minor * 1000 + patch))" >>"$GITHUB_ENV"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.0"
+
+      - name: Android SDK components
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.0" "build-tools;37.0.0" "ndk;$NDK_VERSION"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >>"$GITHUB_ENV"
+
+      - name: Go tests
+        run: go test ./...
+
+      - name: Go core (gomobile)
+        run: |
+          mkdir -p android/app/libs
+          PATH="$(dirname "$(go tool -n gobind)"):$PATH" go tool gomobile bind \
+            -target=android -androidapi 24 -javapkg=ankideutsch \
+            -o android/app/libs/ankideutsch.aar ./mobile
+
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "::error::secret KEYSTORE_BASE64 is not set"; exit 1; }
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d >"$RUNNER_TEMP/release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=anki-deutsch"
+            echo "keyPassword=$KEYSTORE_PASSWORD"
+          } >android/keystore.properties
+
+      - name: Tests and release APKs
+        run: |
+          gradle -p android :app:testDebugUnitTest :app:assembleRelease \
+            -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          out=android/app/build/outputs/apk/release
+          mkdir dist
+          for abi in arm64-v8a armeabi-v7a x86_64 x86 universal; do
+            apk="$out/app-$abi-release.apk"
+            # An unsigned build is named *-release-unsigned.apk: fail loudly.
+            test -f "$apk" || { echo "::error::$apk missing (unsigned build?)"; exit 1; }
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
+            cp "$apk" "dist/anki-deutsch-$VERSION_NAME-$abi.apk"
+          done
+          gh release create "$GITHUB_REF_NAME" dist/*.apk \
+            --title "Anki Deutsch $VERSION_NAME" --generate-notes \
+            --notes "Android: install **arm64-v8a** on a phone (universal if unsure). AnkiDroid must be installed and opened once first."

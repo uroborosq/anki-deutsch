@@ -34,6 +34,7 @@ task lint
 task fmt
 task android:test     # JVM unit tests of the Kotlin app (android/)
 task android:apk      # Go core (.aar) + debug APK
+task android:release  # release APKs per ABI (signed if android/keystore.properties exists)
 ```
 
 Module is `anki`. Requires Go 1.25.

@@ -5,3 +5,7 @@ local.properties
 # The Go core, copied from bin/ by `task android:aar`.
 /app/libs/*.aar
 /app/libs/*.jar
+# Release signing (see app/build.gradle.kts); never commit.
+keystore.properties
+*.jks
+*.keystore
