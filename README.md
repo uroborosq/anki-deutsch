@@ -116,20 +116,35 @@ clashing with Anki itself) and the dump as
 `/usr/share/anki-deutsch/de-compact.jsonl`; the binary's `-dict` default points
 there. Extra `makepkg` flags go after `--`, e.g. `task package:arch -- --nocheck`.
 
-## Android (in progress)
+## Android
 
-The Go core is exposed to a future Kotlin/Compose app through `gomobile bind`
-(package `mobile/`); cards go to **AnkiDroid** on the phone instead of
-AnkiConnect. The Kotlin app itself is not written yet.
+`android/` holds a native app (Kotlin, Jetpack Compose) with the same two modes.
+It reuses the Go core through `gomobile bind` (package `mobile/`) and stores cards
+in **AnkiDroid** on the phone instead of AnkiConnect, so AnkiDroid must be
+installed; the app asks for access to its collection on first start.
 
 ```sh
 task mobile:check   # verify the mobile API binds (gobind; no Android SDK needed)
-task mobile:aar     # build bin/ankideutsch.aar (needs Android SDK + NDK)
+task android:test   # JVM unit tests of the app
+task android:apk    # build the Go core + android/app/build/outputs/apk/debug/app-debug.apk
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`gomobile`/`gobind` are pinned as module tools in `go.mod` — no global install.
-For `mobile:aar` install a JDK (17+), Android Studio (SDK, Platform-Tools, NDK)
-and set `ANDROID_HOME` (e.g. `~/Android/Sdk`) and `ANDROID_NDK_HOME`.
+Toolchain: a JDK 17–21 for Gradle (`ANDROID_JAVA_HOME`, default
+`/usr/lib/jvm/java-21-openjdk`), Gradle itself (no wrapper is checked in), the
+Android SDK (platform 37, build-tools 37.0.0) and NDK with `ANDROID_HOME` and
+`ANDROID_NDK_HOME` set. On Arch: `pacman -S gradle jdk21-openjdk` plus the AUR
+packages `android-sdk-cmdline-tools-latest android-sdk-platform-tools
+android-sdk-build-tools android-platform android-ndk`. `gomobile`/`gobind` are
+pinned as module tools in `go.mod` — no global install.
+
+The offline dictionary is not part of the APK. The app looks words up in live
+Wiktionary until you tap *Download offline dictionary*, which fetches
+`de-compact.sqlite.gz` from the latest GitHub release of this repository. To
+publish it: build `data/de-compact.sqlite` (see above), `gzip -k` it and attach
+the `.gz` to a release.
+
+The app has not been exercised on a real device with AnkiDroid yet.
 
 ## Project layout
 
@@ -138,7 +153,7 @@ subdomains — each owns its own model; adapters and use-cases live in subpackag
 
 ```
 cmd/anki/                 composition root: flags, wiring, run
-cmd/wikt-import/          one-shot: raw kaikki dump -> compact JSONL
+cmd/wikt-import/          one-shot: raw kaikki dump -> compact JSONL or SQLite
 packaging/arch/           PKGBUILD: Arch package (binary + offline dictionary)
 
 internal/
@@ -154,6 +169,7 @@ internal/
 
 pkg/ankiconnect/          reusable low-level AnkiConnect HTTP client
 mobile/                   Android composition root + gomobile-bindable facade
+android/                  Android app (Kotlin/Compose, Gradle) on top of mobile/
 ```
 
 See `docs/functional-spec.md` (what it does) and `docs/implementation-plan.md`

@@ -39,6 +39,7 @@ internal/
   tui/                    # слой интерфейса: Bubble Tea (зависит только от deckbuilder/usecase)
 pkg/ankiconnect/          # переиспользуемый низкоуровневый HTTP-клиент AnkiConnect
 mobile/                   # Android: composition root + фасад для gomobile bind (§7)
+android/                  # Android-приложение: Kotlin/Compose, Gradle (§7)
 ```
 
 `mobile/` лежит в корне, а не в `internal/`: gomobile генерирует обёртку в
@@ -410,22 +411,80 @@ Android-аналог `cmd/anki` + `internal/tui`: composition root и единс
 `task mobile:aar` собирает `bin/ankideutsch.aar` (нужны Android SDK + NDK,
 `ANDROID_HOME`); Java-пакет `ankideutsch.mobile`.
 
-### Kotlin-приложение (следующий шаг)
+### Kotlin-приложение (`android/`)
 
-- Gradle-проект в `android/`, `.aar` из `task mobile:aar` подключается в `app/libs`.
-- `Bridge` на AnkiDroid API (`com.ichi2.anki.api.AddContentApi` +
-  `FlashCardsContract`): разрешение `com.ichi2.anki.permission.READ_WRITE_DATABASE`
-  (runtime-запрос); `DeckNames` — `getDeckList()`; `AddNote` — `findModelIdByName` +
-  `addNote`, позиции полей `Front`/`Back` — по `getFieldList(modelId)`; `FindNotes` —
-  query по `FlashCardsContract.Note.CONTENT_URI` с поиском `deck:"<name>"`, поля из
-  `FLDS` (разделитель `\u001f`); `UpdateField` — `getNote` + замена одного поля +
-  `updateNoteFields` (API AnkiDroid принимает только полный массив полей).
-- Экраны Compose повторяют TUI: выбор deck → добавление слова (ввод → превью →
-  подтверждение) или сканирование (список с чекбоксами → применить → итог).
-- Офлайн-словарь (~52 МБ, в памяти ~74 МБ, загрузка ~0,8 с на ноутбуке) не кладётся в
-  APK: скачивается при первом запуске (`de-compact.jsonl.gz` из GitHub Releases),
-  до этого работает live Wiktionary. Позже — SQLite/индекс вместо полной загрузки.
-- Нужно разрешение `INTERNET` (live Wiktionary, загрузка словаря).
+Один Gradle-модуль `android/app` (Kotlin + Jetpack Compose, Material 3), пакет
+`io.github.uroborosq.ankideutsch`. `.aar` из `task mobile:aar` копируется в
+`android/app/libs` (`task android:aar`, в git не хранится).
+
+```
+android/app/src/main/kotlin/io/github/uroborosq/ankideutsch/
+  anki/Fields.kt               чистые хелперы: FLDS split/join, поисковый запрос, JSON моста
+  anki/AnkiStore.kt            интерфейс доступа к AnkiDroid + NoteRow
+  anki/AnkiDroidBridge.kt      логика моста (тот же набор методов, что у Go-`Bridge`)
+  anki/ContentProviderStore.kt AnkiStore на AddContentApi + ContentResolver
+  core/Core.kt                 Core / ScanSession / Card / ScanItem — юзкейсы для UI
+  core/GoCore.kt               Core поверх ankideutsch.mobile.App
+  dict/DictionaryDownloader.kt загрузка офлайн-словаря (gunzip в файл, атомарно)
+  ui/Screen.kt, MainViewModel.kt   машина состояний (аналог модели TUI)
+  ui/Screens.kt                composable-экраны
+  MainActivity.kt              composition root: проверка доступа к AnkiDroid, связка
+```
+
+Два шва ради тестируемости на JVM (без устройства и без нативной библиотеки):
+
+- **`AnkiStore`** — всё, что требует ContentProvider. Реализация
+  `ContentProviderStore` намеренно без логики; решения (какой deck, какой тип
+  заметки, позиции полей, дубликаты) принимает `AnkiDroidBridge` и тестируется на
+  фейковом `AnkiStore`.
+- **`Core`** — Go-ядро за интерфейсом; `MainViewModel` тестируется на фейковом
+  `Core`, `GoCore` — тонкий маппинг поле-в-поле.
+
+Мост к AnkiDroid (`com.ichi2.anki.api.AddContentApi` + `FlashCardsContract`,
+библиотека `com.github.ankidroid:Anki-Android:api-v1.1.0` с JitPack):
+
+- Разрешение `com.ichi2.anki.permission.READ_WRITE_DATABASE` (runtime-запрос) и
+  блок `<queries>` в манифесте (видимость пакета AnkiDroid на Android 11+).
+- `DeckNames` — `getDeckList()`, имена отсортированы без учёта регистра.
+- `AddNote` — deck ищется по точному имени. **Тип заметки**: `Basic`, если у него есть
+  поля `Front` и `Back`; иначе собственный `Basic (anki-deutsch)`, который создаётся
+  один раз через `addNewBasicModel` (в локализованном AnkiDroid штатный тип и его
+  поля называются иначе). В `AddContentApi` нет `findModelIdByName` — тип ищется по
+  имени в `getModelList()`. Позиции полей — по `getFieldList(modelId)`. Дубликаты
+  запрещены: если `Front` — первое поле и `findDuplicateNotes` что-то нашёл, ошибка
+  «… is already in AnkiDroid».
+- `FindNotes` — query по `FlashCardsContract.Note.CONTENT_URI`, где `selection` —
+  поисковая строка Anki `deck:"<name>"` (кавычки и `\` экранируются); поля из `FLDS`
+  (разделитель `\u001f`). Заметки, у типа которых нет `Front`/`Back` (cloze,
+  локализованный Basic), пропускаются — дополнить их всё равно нельзя.
+- `UpdateField` — чтение заметки + замена одного поля + `updateNoteFields` (API
+  AnkiDroid принимает только полный массив полей), остальные поля сохраняются.
+
+UI — одна Activity, состояние в `MainViewModel` (`StateFlow<Screen>`), все вызовы
+`Core` на `Dispatchers.IO`. Экраны повторяют TUI: выбор deck → меню режима →
+добавление слова (ввод → превью → редактор) или сканирование (список с чекбоксами →
+итог). Отличия от TUI: отдельного экрана «Результат» нет — «Added note N» или
+ошибка показываются строкой на экране ввода; ошибка AnkiDroid/словаря при загрузке
+deck'ов, сканировании или применении — экран с сообщением и `Retry`. Действие, не
+подходящее текущему экрану (двойной тап), игнорируется; пока идёт запрос, «назад»
+ничего не делает.
+
+Доступ к AnkiDroid проверяется при каждом `onResume`: не установлен → экран с
+кнопкой установки; нет разрешения → экран с запросом (после отказа — подсказка
+открыть AnkiDroid/настройки); есть → запуск `MainViewModel.start`.
+
+Офлайн-словарь — SQLite-дамп (см. `wiktextract`), в APK не входит. Он **скачивается
+по кнопке** на экране меню (`de-compact.sqlite.gz` из GitHub Releases, ассет нужно
+опубликовать: `gzip -k data/de-compact.sqlite` + релиз) в `filesDir`, распаковывается
+на лету в `.part` и переименовывается только целиком; после установки `Core`
+пересоздаётся. Пока словаря нет — live Wiktionary. Нужно разрешение `INTERNET`.
+
+Сборка: системный Gradle (без wrapper) на JDK 21, AGP со встроенным Kotlin, SDK из
+пакетов дистрибутива (`ANDROID_HOME=/opt/android-sdk`). `compileSdk` и
+`buildToolsVersion` закреплены под установленные пакеты, чтобы Gradle не пытался
+докачивать компоненты в root-каталог; версия Compose BOM ограничена доступным
+`compileSdk`. Задачи: `task android:aar`, `task android:test`, `task android:apk`
+(JDK задаётся переменной `ANDROID_JAVA_HOME`).
 
 ## 8. Тесты
 
@@ -444,6 +503,11 @@ Unit-тесты лежат рядом с кодом в каждом пакете
   трансляции и формы конверта.
 - `internal/flashcard/ankidroid` — фейковый `Store`: трансляция, разбор JSON, теги,
   невалидные ID, порядок полей в `Update`, проброс ошибок и отмена `ctx`.
+- `android/` (JVM, `task android:test`) — `FieldsTest` (форматы AnkiDroid и JSON
+  моста), `AnkiDroidBridgeTest` (фейковый `AnkiStore`: выбор типа заметки, дубликаты,
+  пропуск чужих типов, сохранение остальных полей), `DictionaryDownloaderTest`
+  (атомарность, не-gzip, обрыв), `MainViewModelTest` (переходы на фейковом `Core`).
+  `ContentProviderStore`, `GoCore` и composable-экраны проверяются только на устройстве.
 - `mobile` — in-memory `Bridge` + фейковый словарь: `Preview` (в т. ч. `nil` при
   «не найдено»), `Add`, `Scan`/`Apply` с выбором и ошибками, выбор словаря в `NewApp`
   (временный дамп / отсутствующий файл). Биндибельность API — `task mobile:check`.
@@ -478,8 +542,8 @@ Contract-тесты — compile-time-проверки структурного �
    сценарии `AddWord`/`ScanDeck`/`Apply`/`Decks`) + тесты.
 7. TUI (Bubble Tea) — оба режима (`internal/tui`).
 8. Связка в `cmd/anki/main.go`.
-9. Android: адаптер `flashcard/ankidroid` + фасад `mobile/` (сделано), затем
-   Kotlin-приложение в `android/` (§7).
+9. Android: адаптер `flashcard/ankidroid` + фасад `mobile/`, SQLite-словарь,
+   Kotlin-приложение в `android/` (§7) — сделано; не проверено на устройстве.
 
 ## Открытые вопросы
 
