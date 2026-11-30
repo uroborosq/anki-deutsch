@@ -90,6 +90,10 @@ jobs:
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
             cp "$apk" "dist/anki-deutsch-$VERSION_NAME-$abi.apk"
           done
-          gh release create "$GITHUB_REF_NAME" dist/*.apk \
+          # App 0.1.0 fetches the dictionary from the *latest* release, so
+          # keep a copy on every release; newer apps use the dictionary-v1 tag.
+          gh release download dictionary-v1 -p de-compact.sqlite.gz -D dist ||
+            echo "::warning::dictionary-v1 has no de-compact.sqlite.gz to copy"
+          gh release create "$GITHUB_REF_NAME" dist/* \
             --title "Anki Deutsch $VERSION_NAME" --generate-notes \
             --notes "Android: install **arm64-v8a** on a phone (universal if unsure). AnkiDroid must be installed and opened once first."

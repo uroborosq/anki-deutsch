@@ -162,9 +162,18 @@ run `task android:release`.
 
 The offline dictionary is not part of the APK. The app looks words up in live
 Wiktionary until you tap *Download offline dictionary*, which fetches
-`de-compact.sqlite.gz` from the latest GitHub release of this repository. To
-publish it: build `data/de-compact.sqlite` (see above), `gzip -k` it and attach
-the `.gz` to a release.
+`de-compact.sqlite.gz` (~18 MB, ~73 MB unpacked) from the release tagged
+`dictionary-v1`. To refresh it from a newer kaikki dump:
+
+```sh
+curl -Lo data/kaikki-Deutsch.jsonl.gz https://kaikki.org/dewiktionary/Deutsch/kaikki.org-dictionary-Deutsch.jsonl.gz
+go run ./cmd/wikt-import -in data/kaikki-Deutsch.jsonl.gz -out data/de-compact.sqlite
+gzip -9 -k -f data/de-compact.sqlite
+gh release upload dictionary-v1 data/de-compact.sqlite.gz --clobber
+```
+
+The tag names the dictionary's schema version: a build that reads a different
+schema needs a new tag (and a new URL in `DictionaryDownloader`).
 
 Both modes were exercised on an emulator (Android 12, x86_64, AnkiDroid 2.25.3);
 the app has not been run on a physical device yet.

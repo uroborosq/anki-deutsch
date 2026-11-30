@@ -13,7 +13,13 @@ import java.util.zip.GZIPInputStream
  * APK; until it is installed, lookups go to live Wiktionary.
  */
 object DictionaryDownloader {
-    const val URL = "https://github.com/uroborosq/anki-deutsch/releases/latest/download/de-compact.sqlite.gz"
+    /**
+     * A release of its own with a fixed tag, not "latest": app releases come
+     * and go, and the tag carries the dictionary's schema version — a build
+     * that reads another schema must point at another tag.
+     */
+    const val URL =
+        "https://github.com/uroborosq/anki-deutsch/releases/download/dictionary-v1/de-compact.sqlite.gz"
     const val FILE_NAME = "de-compact.sqlite"
 
     private const val CONNECT_TIMEOUT_MS = 20_000
