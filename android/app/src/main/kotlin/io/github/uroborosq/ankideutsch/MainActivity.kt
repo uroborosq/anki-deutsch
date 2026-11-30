@@ -93,10 +93,13 @@ class MainActivity : ComponentActivity() {
 
     private fun startCore() {
         val dictionary = File(filesDir, DictionaryDownloader.FILE_NAME)
+        // The view model outlives this Activity (rotation) and keeps these
+        // lambdas: they must capture the application context, never `this`.
+        val appContext = applicationContext
 
         viewModel.start(
             coreFactory = {
-                GoCore(AnkiDroidBridge(ContentProviderStore(applicationContext)), dictionary.path)
+                GoCore(AnkiDroidBridge(ContentProviderStore(appContext)), dictionary.path)
             },
             installDictionary = { onProgress ->
                 DictionaryDownloader.open().use { DictionaryDownloader.install(it, dictionary, onProgress) }

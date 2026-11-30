@@ -174,6 +174,54 @@ func TestNewAppFallsBackWhenDictionaryIsUnusable(t *testing.T) {
 	}
 }
 
+// Close must release the dictionary file: Kotlin rebuilds the App after a
+// dictionary download or a retry, and each abandoned App would otherwise keep
+// an SQLite handle open for the life of the process.
+func TestCloseReleasesTheDictionary(t *testing.T) {
+	dump := filepath.Join(t.TempDir(), "de.sqlite")
+
+	w, err := wiktextract.CreateSQLite(dump)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := w.Add(&lexicon.Word{Lemma: "Haus", PartOfSpeech: lexicon.Noun, Gender: lexicon.Neuter}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	app, err := NewApp(newMemBridge(), dump)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := app.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if n, err := app.Preview("Haus"); err == nil {
+		t.Fatalf("Preview after Close = %v, want an error: the dictionary is still open", n)
+	}
+
+	if err := app.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+}
+
+func TestCloseWithLiveDictionary(t *testing.T) {
+	app, err := NewApp(newMemBridge(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := app.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+}
+
 func TestDecks(t *testing.T) {
 	app := wire(dict, newMemBridge(), true)
 

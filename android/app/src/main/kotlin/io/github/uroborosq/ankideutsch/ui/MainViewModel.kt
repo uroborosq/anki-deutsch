@@ -63,10 +63,15 @@ class MainViewModel(private val io: CoroutineDispatcher = Dispatchers.IO) : View
             try {
                 val (newCore, names) = withContext(io) {
                     val c = factory()
-                    c to c.decks()
+                    try {
+                        c to c.decks()
+                    } catch (e: Exception) {
+                        release(c)
+                        throw e
+                    }
                 }
 
-                core = newCore
+                replaceCore(newCore)
                 decks = names
                 _dict.value = if (newCore.offline) DictStatus.Offline else DictStatus.Live
                 _screen.value = Screen.Decks(names)
@@ -242,7 +247,7 @@ class MainViewModel(private val io: CoroutineDispatcher = Dispatchers.IO) : View
                     factory()
                 }
 
-                core = newCore
+                replaceCore(newCore)
                 _dict.value = if (newCore.offline) {
                     DictStatus.Offline
                 } else {
@@ -277,6 +282,29 @@ class MainViewModel(private val io: CoroutineDispatcher = Dispatchers.IO) : View
         }
 
         return true
+    }
+
+    /**
+     * Every Core this view model builds is closed exactly once: when it is
+     * replaced (retry, dictionary download), when it turns out unusable, or
+     * when the view model goes away. Each one may hold the dictionary file
+     * open, and the Go side has no finalizer to rely on.
+     */
+    private fun replaceCore(newCore: Core) {
+        val old = core
+        core = newCore
+        if (old != null && old !== newCore) release(old)
+    }
+
+    private fun release(core: Core) {
+        // Closing is best effort: there is nothing useful to do if it fails.
+        runCatching { core.close() }
+    }
+
+    override fun onCleared() {
+        core?.let(::release)
+        core = null
+        scan = null
     }
 
     private fun idleInput() = (_screen.value as? Screen.Input)?.takeUnless { it.busy }

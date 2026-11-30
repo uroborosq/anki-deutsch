@@ -39,6 +39,8 @@ class GoCore(bridge: AnkiDroidBridge, dictPath: String) : Core {
 
     override fun scan(deck: String): ScanSession = GoScan(app, app.scan(deck))
 
+    override fun close() = app.close()
+
     private class GoScan(private val app: App, private val scan: Scan) : ScanSession {
         override val items: List<ScanItem> = List(scan.len().toInt()) { i ->
             val s = scan.get(i.toLong())

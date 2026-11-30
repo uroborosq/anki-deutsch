@@ -1,5 +1,8 @@
 package io.github.uroborosq.ankideutsch.ui
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import io.github.uroborosq.ankideutsch.core.ApplyOutcome
 import io.github.uroborosq.ankideutsch.core.Card
 import io.github.uroborosq.ankideutsch.core.Core
@@ -39,6 +42,11 @@ private class FakeCore : Core {
     val added = mutableListOf<Pair<String, Card>>()
     val scanned = mutableListOf<String>()
     val applied = mutableListOf<Set<Int>>()
+    var closed = 0
+
+    override fun close() {
+        closed++
+    }
 
     override fun decks(): List<String> {
         decksCalls++
@@ -582,6 +590,77 @@ class MainViewModelTest {
         idle()
         assertTrue(vm.back())
         assertEquals(Screen.Mode("Deutsch"), screen)
+    }
+
+    // --- releasing cores ---
+
+    /** Makes the factory hand out a new Core per call and records them. */
+    private fun startWithFreshCores(): MutableList<FakeCore> {
+        val built = mutableListOf<FakeCore>()
+
+        vm.start(
+            coreFactory = { FakeCore().also { built += it } },
+            installDictionary = { },
+        )
+        idle()
+
+        return built
+    }
+
+    @Test
+    fun `retry closes the core it replaces`() {
+        val built = startWithFreshCores()
+        built[0].scanError = IOException("boom")
+        vm.selectDeck("Deutsch")
+        vm.chooseScan()
+        idle()
+
+        vm.retry()
+        idle()
+
+        assertEquals(2, built.size)
+        assertEquals(1, built[0].closed)
+        assertEquals(0, built[1].closed)
+    }
+
+    @Test
+    fun `a dictionary download closes the core it replaces`() {
+        val built = startWithFreshCores()
+
+        vm.downloadDictionary()
+        idle()
+
+        assertEquals(2, built.size)
+        assertEquals(1, built[0].closed)
+        assertEquals(0, built[1].closed)
+    }
+
+    @Test
+    fun `a core whose decks cannot be loaded is closed`() {
+        core.decksError = IOException("boom")
+
+        start()
+
+        assertEquals(1, core.closed)
+    }
+
+    @Test
+    fun `clearing the view model closes the core`() {
+        val store = ViewModelStore()
+        val owned = ViewModelProvider(
+            store,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = MainViewModel(io = dispatcher) as T
+            },
+        )[MainViewModel::class.java]
+        owned.start({ core }, { })
+        idle()
+
+        store.clear()
+        idle()
+
+        assertEquals(1, core.closed)
     }
 
     // --- dictionary ---

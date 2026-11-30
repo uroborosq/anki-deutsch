@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -59,6 +60,7 @@ var _ ankidroid.Store = Bridge(nil)
 type App struct {
 	svc     usecase.Service
 	offline bool
+	closer  io.Closer // the offline dictionary, when it holds a file open
 }
 
 // NewApp wires the use cases to AnkiDroid (via bridge) and a dictionary. dictPath
@@ -79,10 +81,28 @@ func NewApp(bridge Bridge, dictPath string) (*App, error) {
 }
 
 func wire(dict usecase.Dictionary, store ankidroid.Store, offline bool) *App {
-	return &App{
+	app := &App{
 		svc:     usecase.NewService(dict, ankidroid.NewAdapter(store)),
 		offline: offline,
 	}
+
+	if c, ok := dict.(io.Closer); ok {
+		app.closer = c
+	}
+
+	return app
+}
+
+// Close releases what the App holds open (the offline dictionary file). Kotlin
+// must call it on every App it replaces or abandons — a rebuilt App after a
+// dictionary download or a retry would otherwise leak one SQLite handle each
+// time. The App must not be used afterwards; closing twice is harmless.
+func (a *App) Close() error {
+	if a.closer == nil {
+		return nil
+	}
+
+	return a.closer.Close()
 }
 
 // newDictionary opens the offline SQLite dictionary at dictPath, or falls back

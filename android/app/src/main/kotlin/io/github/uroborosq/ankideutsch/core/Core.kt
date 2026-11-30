@@ -34,4 +34,11 @@ interface Core {
     fun add(deck: String, card: Card): Long
 
     fun scan(deck: String): ScanSession
+
+    /**
+     * Releases what the Core holds open (the dictionary file). Whoever builds
+     * a Core owns it and must close it when replacing or abandoning it; it
+     * must not be used afterwards.
+     */
+    fun close()
 }

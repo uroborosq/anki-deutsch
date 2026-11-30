@@ -396,7 +396,12 @@ Android-аналог `cmd/anki` + `internal/tui`: composition root и единс
   Wiktionary с таймаутом HTTP 20 с (мобильная сеть виснет чаще). Имя `NewApp`, а не
   `New`: иначе в Kotlin получится `Mobile.new_`.
 - `App.Decks() *StringList`, `App.Preview(lemma) *Note`, `App.Add(deck, *Note) int64`,
-  `App.Scan(deck) *Scan`, `App.Apply(*Scan) *ApplyResult`, `App.Offline() bool`.
+  `App.Scan(deck) *Scan`, `App.Apply(*Scan) *ApplyResult`, `App.Offline() bool`,
+  `App.Close() error`.
+- `Close` освобождает файл офлайн-словаря. Kotlin обязан вызвать его у каждого `App`,
+  который заменяет или бросает (пересборка после загрузки словаря, Retry, уничтожение
+  ViewModel): финализаторов на стороне Go нет, иначе каждый брошенный `App` держит
+  открытый SQLite-хэндл до конца процесса. Повторный `Close` безвреден.
 - Файл словаря, который есть, но не открывается (битая загрузка, другая версия схемы,
   JSONL), — **не ошибка**: предупреждение в лог и фолбэк на live Wiktionary
   (`Offline() == false`). Иначе приложение не смогло бы стартовать и добраться до
@@ -446,6 +451,14 @@ android/app/src/main/kotlin/io/github/uroborosq/ankideutsch/
   фейковом `AnkiStore`.
 - **`Core`** — Go-ядро за интерфейсом; `MainViewModel` тестируется на фейковом
   `Core`, `GoCore` — тонкий маппинг поле-в-поле.
+
+Владение ресурсами:
+
+- `MainViewModel` владеет каждым построенным `Core` и закрывает его (`Core.close()` →
+  `App.Close()`) ровно один раз — при замене, при неудачной загрузке deck'ов и в
+  `onCleared`.
+- Лямбды, которые Activity передаёт в `MainViewModel.start`, захватывают только
+  `applicationContext`: ViewModel переживает Activity при повороте экрана.
 
 Мост к AnkiDroid (`com.ichi2.anki.api.AddContentApi` + `FlashCardsContract`,
 библиотека `com.github.ankidroid:Anki-Android:api-v1.1.0` с JitPack):
