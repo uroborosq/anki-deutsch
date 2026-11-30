@@ -20,9 +20,14 @@ fun joinFields(fields: List<String>): String = fields.joinToString(FIELD_SEPARAT
 /** Splits Anki's space-separated tag string. */
 fun splitTags(tags: String): List<String> = tags.split(Regex("\\s+")).filter { it.isNotEmpty() }
 
-/** Anki browser search for the notes of one deck. */
+/**
+ * Anki browser search for the notes of one deck (and, as in Anki itself, of
+ * its subdecks). Besides the quote, Anki's wildcards _ and * are escaped: they
+ * are active even inside quotes, and "Deutsch_A1" would otherwise also match
+ * a deck named "Deutsch-A1".
+ */
 fun deckQuery(deck: String): String =
-    "deck:\"" + deck.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    "deck:\"" + deck.replace(Regex("[\\\\\"*_]")) { "\\" + it.value } + "\""
 
 /**
  * Field values for a new note of a model with [fieldNames]: empty except at

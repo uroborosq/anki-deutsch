@@ -62,9 +62,9 @@ type App struct {
 }
 
 // NewApp wires the use cases to AnkiDroid (via bridge) and a dictionary. dictPath
-// is the offline compact dump (from cmd/wikt-import); when it is empty or the
-// file does not exist yet (e.g. not downloaded), lookups go to the live
-// Wiktionary API instead.
+// is the offline SQLite dump (from cmd/wikt-import); when it is empty, the file
+// does not exist yet (e.g. not downloaded) or cannot be opened, lookups go to
+// the live Wiktionary API instead — check Offline to see which one is in use.
 func NewApp(bridge Bridge, dictPath string) (*App, error) {
 	if bridge == nil {
 		return nil, errors.New("mobile: bridge is nil")
@@ -73,10 +73,7 @@ func NewApp(bridge Bridge, dictPath string) (*App, error) {
 	// stderr is redirected to logcat by the gomobile runtime.
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	dict, offline, err := newDictionary(log, dictPath)
-	if err != nil {
-		return nil, err
-	}
+	dict, offline := newDictionary(log, dictPath)
 
 	return wire(dict, bridge, offline), nil
 }
@@ -88,19 +85,24 @@ func wire(dict usecase.Dictionary, store ankidroid.Store, offline bool) *App {
 	}
 }
 
-func newDictionary(log *slog.Logger, dictPath string) (usecase.Dictionary, bool, error) {
+// newDictionary opens the offline SQLite dictionary at dictPath, or falls back
+// to live Wiktionary. A file that is present but unusable (a broken download, a
+// dump from another schema version) is deliberately not an error: failing here
+// would leave the app unable to start, with no way to reach the screen that
+// downloads a good dictionary.
+func newDictionary(log *slog.Logger, dictPath string) (usecase.Dictionary, bool) {
 	if dictPath != "" {
 		if _, err := os.Stat(dictPath); err == nil {
-			c, err := wiktextract.Open(dictPath)
-			if err != nil {
-				return nil, false, err
+			c, err := wiktextract.OpenSQLite(dictPath)
+			if err == nil {
+				return c, true
 			}
 
-			return c, true, nil
+			log.Warn("offline dictionary unusable, using live Wiktionary", "path", dictPath, "err", err)
 		}
 	}
 
-	return wiktionary.NewClient(log, wiktionary.WithHTTPClient(&http.Client{Timeout: lookupTimeout})), false, nil
+	return wiktionary.NewClient(log, wiktionary.WithHTTPClient(&http.Client{Timeout: lookupTimeout})), false
 }
 
 // Offline reports whether lookups use the offline dump rather than the live

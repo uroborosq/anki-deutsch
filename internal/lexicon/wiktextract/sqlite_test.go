@@ -238,3 +238,36 @@ func TestOpenStillReadsJSONL(t *testing.T) {
 		t.Errorf("Close: %v", err)
 	}
 }
+
+func TestOpenSQLiteRejectsJSONL(t *testing.T) {
+	if _, err := OpenSQLite(writeCompact(t)); err == nil {
+		t.Fatal("OpenSQLite of a JSONL dump: want an error")
+	}
+}
+
+func TestOpenSQLiteReadsSQLite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dict.sqlite")
+
+	w, err := CreateSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := w.Add(&lexicon.Word{Lemma: "Obst"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	c, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	defer func() { _ = c.Close() }()
+
+	if _, err := c.Lookup(context.Background(), "Obst"); err != nil {
+		t.Errorf("Lookup: %v", err)
+	}
+}

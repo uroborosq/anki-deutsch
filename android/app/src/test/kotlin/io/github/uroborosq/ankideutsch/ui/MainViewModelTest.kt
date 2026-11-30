@@ -84,6 +84,9 @@ class MainViewModelTest {
     private var installError: Exception? = null
     private var installs = 0
 
+    /** Whether the Core built after an install finds a readable dictionary. */
+    private var installedFileOpens = true
+
     @Before
     fun setUp() = Dispatchers.setMain(dispatcher)
 
@@ -105,7 +108,7 @@ class MainViewModelTest {
                 installs++
                 onProgress(1024)
                 installError?.let { throw it }
-                core.offline = true
+                core.offline = installedFileOpens
             },
         )
         idle()
@@ -467,6 +470,19 @@ class MainViewModelTest {
     }
 
     @Test
+    fun `back while scanning is ignored`() {
+        start()
+        vm.selectDeck("Deutsch")
+        vm.chooseScan()
+
+        assertTrue(vm.back())
+        assertEquals(Screen.Loading("Scanning “Deutsch”…"), screen)
+        idle()
+
+        assertTrue(screen is Screen.ScanList)
+    }
+
+    @Test
     fun `an empty scan goes straight to the summary`() {
         core.scanItems = emptyList()
 
@@ -583,6 +599,17 @@ class MainViewModelTest {
         assertEquals(2, factoryCalls)
         assertEquals(DictStatus.Offline, vm.dict.value)
         assertEquals(Screen.Mode("Deutsch"), screen)
+    }
+
+    @Test
+    fun `a downloaded dictionary that does not open is reported`() {
+        start()
+        installedFileOpens = false
+
+        vm.downloadDictionary()
+        idle()
+
+        assertEquals(DictStatus.Failed("The downloaded dictionary could not be opened"), vm.dict.value)
     }
 
     @Test

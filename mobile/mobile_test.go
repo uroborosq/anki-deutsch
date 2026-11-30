@@ -12,6 +12,7 @@ import (
 
 	"anki/internal/deckbuilder/usecase/usecasetest"
 	"anki/internal/lexicon"
+	"anki/internal/lexicon/wiktextract"
 )
 
 // memBridge is an in-memory AnkiDroid stand-in implementing Bridge.
@@ -110,14 +111,18 @@ func TestNewAppPicksDictionary(t *testing.T) {
 		t.Fatal("missing dump: want live (online) dictionary")
 	}
 
-	dump := filepath.Join(t.TempDir(), "de.jsonl")
+	dump := filepath.Join(t.TempDir(), "de.sqlite")
 
-	line, err := json.Marshal(lexicon.Word{Lemma: "Haus", PartOfSpeech: lexicon.Noun, Gender: lexicon.Neuter})
+	w, err := wiktextract.CreateSQLite(dump)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(dump, append(line, '\n'), 0o600); err != nil {
+	if err := w.Add(&lexicon.Word{Lemma: "Haus", PartOfSpeech: lexicon.Noun, Gender: lexicon.Neuter}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -133,6 +138,39 @@ func TestNewAppPicksDictionary(t *testing.T) {
 	n, err := app.Preview("Haus")
 	if err != nil || n == nil {
 		t.Fatalf("Preview from offline dump = %v, %v", n, err)
+	}
+}
+
+// A dictionary file that is present but unusable (a broken download, a dump
+// from another schema version, a JSONL dump) must not stop the app from
+// starting: it falls back to the live dictionary, from where the user can
+// download a good one.
+func TestNewAppFallsBackWhenDictionaryIsUnusable(t *testing.T) {
+	line, err := json.Marshal(lexicon.Word{Lemma: "Haus"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, content := range map[string][]byte{
+		"garbage": []byte("<html>404</html>"),
+		"empty":   {},
+		"jsonl":   append(line, '\n'),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dump := filepath.Join(t.TempDir(), "de.sqlite")
+			if err := os.WriteFile(dump, content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			app, err := NewApp(newMemBridge(), dump)
+			if err != nil {
+				t.Fatalf("NewApp: %v", err)
+			}
+
+			if app.Offline() {
+				t.Fatal("unusable dump: want the live dictionary")
+			}
+		})
 	}
 }
 

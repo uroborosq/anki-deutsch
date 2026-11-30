@@ -40,7 +40,9 @@ class ContentProviderStore(context: Context) : AnkiStore {
     }
 
     private fun query(uri: Uri, selection: String?): List<NoteRow> {
-        val cursor = resolver.query(uri, PROJECTION, selection, null, null) ?: noAnswer("notes")
+        // AnkiDroid answers a search without matches (an empty deck) with a
+        // null cursor rather than an empty one.
+        val cursor = resolver.query(uri, PROJECTION, selection, null, null) ?: return emptyList()
 
         return cursor.use {
             val id = it.getColumnIndexOrThrow(FlashCardsContract.Note._ID)

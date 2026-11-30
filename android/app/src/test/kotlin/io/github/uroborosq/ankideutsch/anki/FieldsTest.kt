@@ -27,6 +27,12 @@ class FieldsTest {
     fun `deckQuery escapes quotes and backslashes`() =
         assertEquals("deck:\"a\\\"b\\\\c\"", deckQuery("a\"b\\c"))
 
+    // In Anki's search syntax _ and * are wildcards even inside quotes: left
+    // unescaped, "Deutsch_A1" would also match the deck "Deutsch-A1".
+    @Test
+    fun `deckQuery escapes wildcards`() =
+        assertEquals("deck:\"Deutsch\\_A1 \\*neu\\*\"", deckQuery("Deutsch_A1 *neu*"))
+
     @Test
     fun `placeFields puts values at the named positions`() =
         assertEquals(listOf("", "w", "t"), placeFields(listOf("Extra", "Front", "Back"), "w", "t"))

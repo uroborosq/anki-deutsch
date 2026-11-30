@@ -103,6 +103,8 @@ android/                  # Android-приложение: Kotlin/Compose, Gradle
     формат для Android (§7), где in-memory вариант стоит ~74 МБ кучи. Файл с другим
     `user_version` отклоняется с понятной ошибкой. Драйвер — `modernc.org/sqlite`
     (чистый Go: без cgo на десктопе/Windows, кросс-компилируется под Android).
+- `OpenSQLite(path)` — то же, но отказывает всему, кроме SQLite (для телефона, где
+  in-memory JSONL неприемлем).
 - `Lookup` в обоих форматах: точное совпадение, затем фолбэк по lower-case (леммы на
   карточках бывают не в том регистре); при нескольких кандидатах выигрывает первая
   запись дампа. Возвращает `lexicon.ErrNotFound`, когда слова нет. `Close()`
@@ -389,11 +391,16 @@ Android-аналог `cmd/anki` + `internal/tui`: composition root и единс
 
 - `Bridge` — интерфейс, который реализует Kotlin (см. `ankidroid.Store`);
   `var _ ankidroid.Store = Bridge(nil)` держит их в синхроне.
-- `NewApp(bridge, dictPath) (*App, error)` — офлайн-дамп, если файл есть, иначе live
+- `NewApp(bridge, dictPath) (*App, error)` — офлайн-дамп (только SQLite,
+  `wiktextract.OpenSQLite`), если файл есть и открывается, иначе live
   Wiktionary с таймаутом HTTP 20 с (мобильная сеть виснет чаще). Имя `NewApp`, а не
   `New`: иначе в Kotlin получится `Mobile.new_`.
 - `App.Decks() *StringList`, `App.Preview(lemma) *Note`, `App.Add(deck, *Note) int64`,
   `App.Scan(deck) *Scan`, `App.Apply(*Scan) *ApplyResult`, `App.Offline() bool`.
+- Файл словаря, который есть, но не открывается (битая загрузка, другая версия схемы,
+  JSONL), — **не ошибка**: предупреждение в лог и фолбэк на live Wiktionary
+  (`Offline() == false`). Иначе приложение не смогло бы стартовать и добраться до
+  экрана, с которого скачивается исправный словарь.
 - Коллекции — обёртки `Len()`/`Get(i)` (`StringList`, `Scan`); ID — `int64`; теги —
   строка через пробел.
 - «Слово не найдено» — `Preview` возвращает `nil` без ошибки: сентинел-ошибки
@@ -454,7 +461,10 @@ android/app/src/main/kotlin/io/github/uroborosq/ankideutsch/
   запрещены: если `Front` — первое поле и `findDuplicateNotes` что-то нашёл, ошибка
   «… is already in AnkiDroid».
 - `FindNotes` — query по `FlashCardsContract.Note.CONTENT_URI`, где `selection` —
-  поисковая строка Anki `deck:"<name>"` (кавычки и `\` экранируются); поля из `FLDS`
+  поисковая строка Anki `deck:"<name>"`; экранируются `"`, `\` и подстановочные `_`,
+  `*` (они действуют и внутри кавычек — иначе «Deutsch_A1» захватил бы «Deutsch-A1»).
+  Как и в самом Anki, поиск включает подколоды `<name>::…`. Пустой результат
+  AnkiDroid отдаёт `null`-курсором — это пустой список, не ошибка. Поля из `FLDS`
   (разделитель `\u001f`). Заметки, у типа которых нет `Front`/`Back` (cloze,
   локализованный Basic), пропускаются — дополнить их всё равно нельзя.
 - `UpdateField` — чтение заметки + замена одного поля + `updateNoteFields` (API
@@ -466,8 +476,8 @@ UI — одна Activity, состояние в `MainViewModel` (`StateFlow<Scre
 итог). Отличия от TUI: отдельного экрана «Результат» нет — «Added note N» или
 ошибка показываются строкой на экране ввода; ошибка AnkiDroid/словаря при загрузке
 deck'ов, сканировании или применении — экран с сообщением и `Retry`. Действие, не
-подходящее текущему экрану (двойной тап), игнорируется; пока идёт запрос, «назад»
-ничего не делает.
+подходящее текущему экрану (двойной тап), игнорируется; пока идёт запрос (поиск,
+добавление, сканирование, применение), «назад» ничего не делает.
 
 Доступ к AnkiDroid проверяется при каждом `onResume`: не установлен → экран с
 кнопкой установки; нет разрешения → экран с запросом (после отказа — подсказка
@@ -477,7 +487,8 @@ deck'ов, сканировании или применении — экран �
 по кнопке** на экране меню (`de-compact.sqlite.gz` из GitHub Releases, ассет нужно
 опубликовать: `gzip -k data/de-compact.sqlite` + релиз) в `filesDir`, распаковывается
 на лету в `.part` и переименовывается только целиком; после установки `Core`
-пересоздаётся. Пока словаря нет — live Wiktionary. Нужно разрешение `INTERNET`.
+пересоздаётся. Если скачанный файл не открылся как словарь, статус — «could not be
+opened», работа продолжается на live Wiktionary, загрузку можно повторить. Пока словаря нет — live Wiktionary. Нужно разрешение `INTERNET`.
 
 Сборка: системный Gradle (без wrapper) на JDK 21, AGP со встроенным Kotlin, SDK из
 пакетов дистрибутива (`ANDROID_HOME=/opt/android-sdk`). `compileSdk` и

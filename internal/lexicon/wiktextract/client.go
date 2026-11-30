@@ -34,15 +34,31 @@ func Open(path string) (*Client, error) {
 	}
 
 	if sqlite {
-		db, err := openSQLite(path)
-		if err != nil {
-			return nil, err
-		}
-
-		return &Client{db: db}, nil
+		return OpenSQLite(path)
 	}
 
 	return openJSONL(path)
+}
+
+// OpenSQLite opens an SQLite dump and refuses anything else. Use it where the
+// in-memory JSONL form is not acceptable (the phone), so a wrong file is an
+// error rather than a slow, memory-hungry or empty dictionary.
+func OpenSQLite(path string) (*Client, error) {
+	sqlite, err := isSQLite(path)
+	if err != nil {
+		return nil, fmt.Errorf("wiktextract: open dump: %w", err)
+	}
+
+	if !sqlite {
+		return nil, fmt.Errorf("wiktextract: %s is not an SQLite dictionary", path)
+	}
+
+	db, err := openSQLite(path)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Client{db: db}, nil
 }
 
 // openJSONL loads a JSONL dump into memory. The first entry for a lemma wins.

@@ -33,6 +33,7 @@ class MainViewModel(private val io: CoroutineDispatcher = Dispatchers.IO) : View
     private var decks: List<String> = emptyList()
     private var scan: ScanSession? = null
     private var started = false
+    private var scanning = false
 
     /**
      * Builds the Core (slow: it may open the dictionary) and loads the decks.
@@ -169,6 +170,7 @@ class MainViewModel(private val io: CoroutineDispatcher = Dispatchers.IO) : View
         val core = core ?: return
 
         _screen.value = Screen.Loading("Scanning “${s.deck}”…")
+        scanning = true
 
         viewModelScope.launch {
             try {
@@ -184,6 +186,8 @@ class MainViewModel(private val io: CoroutineDispatcher = Dispatchers.IO) : View
                 }
             } catch (e: Exception) {
                 fail(e)
+            } finally {
+                scanning = false
             }
         }
     }
@@ -239,7 +243,12 @@ class MainViewModel(private val io: CoroutineDispatcher = Dispatchers.IO) : View
                 }
 
                 core = newCore
-                _dict.value = if (newCore.offline) DictStatus.Offline else DictStatus.Live
+                _dict.value = if (newCore.offline) {
+                    DictStatus.Offline
+                } else {
+                    // The Core falls back to live lookups when the file is unusable.
+                    DictStatus.Failed("The downloaded dictionary could not be opened")
+                }
             } catch (e: Exception) {
                 // The old Core (live Wiktionary) stays in use.
                 _dict.value = DictStatus.Failed(message(e))
@@ -251,11 +260,13 @@ class MainViewModel(private val io: CoroutineDispatcher = Dispatchers.IO) : View
 
     /**
      * Cancel / system back. Returns false when there is nothing to go back to
-     * and the app should close.
+     * and the app should close. While a request runs it does nothing.
      */
     fun back(): Boolean {
         when (val s = _screen.value) {
-            is Screen.Loading, is Screen.Fatal, is Screen.Decks -> return false
+            // A scan cannot be cancelled; leaving mid-way would only hide it.
+            is Screen.Loading -> return scanning
+            is Screen.Fatal, is Screen.Decks -> return false
             is Screen.Mode -> _screen.value = Screen.Decks(decks)
             is Screen.Input -> if (!s.busy) _screen.value = Screen.Mode(s.deck)
             is Screen.Preview -> if (!s.busy) _screen.value = Screen.Input(s.deck, s.word)

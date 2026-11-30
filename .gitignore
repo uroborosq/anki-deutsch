@@ -3,3 +3,5 @@
 # makepkg working dirs and built packages
 /packaging/arch/_build/
 /packaging/arch/*.pkg.tar.*
+# Scratch space of the superpowers plan-execution skills
+/.superpowers/
