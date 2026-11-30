@@ -103,6 +103,21 @@ clashing with Anki itself) and the dump as
 `/usr/share/anki-deutsch/de-compact.jsonl`; the binary's `-dict` default points
 there. Extra `makepkg` flags go after `--`, e.g. `task package:arch -- --nocheck`.
 
+## Android (in progress)
+
+The Go core is exposed to a future Kotlin/Compose app through `gomobile bind`
+(package `mobile/`); cards go to **AnkiDroid** on the phone instead of
+AnkiConnect. The Kotlin app itself is not written yet.
+
+```sh
+task mobile:check   # verify the mobile API binds (gobind; no Android SDK needed)
+task mobile:aar     # build bin/ankideutsch.aar (needs Android SDK + NDK)
+```
+
+`gomobile`/`gobind` are pinned as module tools in `go.mod` — no global install.
+For `mobile:aar` install a JDK (17+), Android Studio (SDK, Platform-Tools, NDK)
+and set `ANDROID_HOME` (e.g. `~/Android/Sdk`) and `ANDROID_NDK_HOME`.
+
 ## Project layout
 
 Standard Go layout (`cmd` / `internal` / `pkg`) with a DDD split into bounded
@@ -119,11 +134,13 @@ internal/
     wiktextract/          adapter: offline kaikki dump      -> lexicon.Word
   flashcard/              model: Note, Field, Deck + completeness invariant
     anki/                 adapter: card storage via pkg/ankiconnect
+    ankidroid/            adapter: card storage in AnkiDroid via a Kotlin bridge
   deckbuilder/            core model: Suggestion
     usecase/              use cases: AddWord, ScanDeck, Apply, Decks + ports
   tui/                    Bubble Tea UI (talks only to deckbuilder/usecase)
 
 pkg/ankiconnect/          reusable low-level AnkiConnect HTTP client
+mobile/                   Android composition root + gomobile-bindable facade
 ```
 
 See `docs/functional-spec.md` (what it does) and `docs/implementation-plan.md`

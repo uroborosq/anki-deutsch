@@ -34,6 +34,29 @@ tasks:
       # BUILDDIR under a "_" dir so `go ... ./...` skips makepkg's src/pkg trees.
       - BUILDDIR="$PWD/_build" makepkg -fi --cleanbuild {{.CLI_ARGS}}
 
+  # gomobile/gobind are pinned as module tools (go.mod `tool` block); gomobile
+  # execs gobind from PATH, so the cached tool binary's dir is prepended.
+  mobile:check:
+    desc: Check that the mobile facade binds (runs gobind; no Android SDK needed)
+    cmds:
+      - |
+        out=$(mktemp -d)
+        trap 'rm -rf "$out"' EXIT
+        go tool gobind -lang=go,java -javapkg=ankideutsch -outdir "$out" ./mobile
+        if grep -rn "// skipped " "$out/java/ankideutsch"; then
+          echo "gobind skipped part of the API (unsupported types), see above" >&2
+          exit 1
+        fi
+
+  mobile:aar:
+    desc: Build the Go core as an Android library (bin/ankideutsch.aar) for the Kotlin app
+    preconditions:
+      - sh: test -n "$ANDROID_HOME" && test -d "$ANDROID_HOME"
+        msg: "ANDROID_HOME is not set — install the Android SDK + NDK (see README, Android section)"
+    cmds:
+      - mkdir -p bin
+      - PATH="$(dirname "$(go tool -n gobind)"):$PATH" go tool gomobile bind -target=android -androidapi 24 -javapkg=ankideutsch -o bin/ankideutsch.aar ./mobile
+
   lint:
     desc: Vet and check formatting
     cmds:

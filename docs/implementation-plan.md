@@ -32,12 +32,17 @@ internal/
   flashcard/              # ПОДДОМЕН — корень: только МОДЕЛЬ
     note.go               #   Note, Field, Deck, DeckName + инвариант полноты
     anki/                 #   подпакет-адаптер: хранение карточек через pkg/ankiconnect
+    ankidroid/            #   подпакет-адаптер: хранение карточек в AnkiDroid через Kotlin-мост
   deckbuilder/             # ЯДРО — корень: только МОДЕЛЬ
     suggestion.go         #   Suggestion
     usecase/              #   слой юзкейсов: AddWord, ScanDeck, Apply, Decks + порты
   tui/                    # слой интерфейса: Bubble Tea (зависит только от deckbuilder/usecase)
 pkg/ankiconnect/          # переиспользуемый низкоуровневый HTTP-клиент AnkiConnect
+mobile/                   # Android: composition root + фасад для gomobile bind (§7)
 ```
+
+`mobile/` лежит в корне, а не в `internal/`: gomobile генерирует обёртку в
+отдельном модуле, и `internal`-пакеты ей недоступны.
 
 Импорты — по пути модуля, например `anki/internal/lexicon`,
 `anki/internal/deckbuilder/usecase`. Зависимости направлены внутрь: `deckbuilder/usecase`
@@ -114,6 +119,20 @@ pkg/ankiconnect/          # переиспользуемый низкоуров�
 - `FindIncomplete` → `findNotes` (`deck:"<name>"`) + `notesInfo`, фильтр по
   `IsComplete`
 - `Update` → `updateNoteFields` (только переданные поля)
+
+Второй адаптер — подпакет `ankidroid/`, тот же порт `Cards` поверх AnkiDroid на
+телефоне (§7). Сам объявляет нужный ему интерфейс `Store` (вызовы делает Kotlin
+через ContentProvider AnkiDroid) только на gomobile-совместимых типах — `string`,
+`int64`, `error`, коллекции JSON-строкой — поэтому `mobile.Bridge` с тем же набором
+методов удовлетворяет ему структурно:
+
+- `Add` → `AddNote(deck, front, back, tags)` (теги через пробел, как в Anki);
+- `Decks` → `DeckNames()` (JSON-массив строк);
+- `FindIncomplete` → `FindNotes(deck)` (JSON `[{id, front, back, tags}]`) +
+  фильтр по `IsComplete`;
+- `Update` → `UpdateField(id, field, value)` на каждое поле, в порядке имён.
+
+Вызовы моста синхронные и не прерываются, поэтому `ctx` проверяется между ними.
 
 ## 3. Низкоуровневый клиент (`pkg/ankiconnect`)
 
@@ -338,7 +357,61 @@ Composition root — единственное место, где сходятс�
 `BUILDDIR` указывает на `packaging/arch/_build`: каталоги с `_` Go пропускает в
 `./...`, иначе `go build/test ./...` спотыкается о `src/`/`pkg/` makepkg.
 
-## 7. Тесты
+## 7. Android (`mobile/` + Kotlin-приложение)
+
+Ядро (`lexicon`, `flashcard`, `deckbuilder/usecase`) переиспользуется на Android
+через `gomobile bind`; UI пишется заново на Jetpack Compose, хранилище — AnkiDroid
+вместо AnkiConnect.
+
+### Go-фасад `mobile/` (сделан)
+
+Android-аналог `cmd/anki` + `internal/tui`: composition root и единственный пакет,
+который видит Kotlin. Экспортируемый API ограничен типами gomobile (знаковые
+целые, `float`, `bool`, `string`, `[]byte`, указатели на экспортируемые структуры,
+интерфейсы, не больше `(value, error)` в результате), поэтому:
+
+- `Bridge` — интерфейс, который реализует Kotlin (см. `ankidroid.Store`);
+  `var _ ankidroid.Store = Bridge(nil)` держит их в синхроне.
+- `NewApp(bridge, dictPath) (*App, error)` — офлайн-дамп, если файл есть, иначе live
+  Wiktionary с таймаутом HTTP 20 с (мобильная сеть виснет чаще). Имя `NewApp`, а не
+  `New`: иначе в Kotlin получится `Mobile.new_`.
+- `App.Decks() *StringList`, `App.Preview(lemma) *Note`, `App.Add(deck, *Note) int64`,
+  `App.Scan(deck) *Scan`, `App.Apply(*Scan) *ApplyResult`, `App.Offline() bool`.
+- Коллекции — обёртки `Len()`/`Get(i)` (`StringList`, `Scan`); ID — `int64`; теги —
+  строка через пробел.
+- «Слово не найдено» — `Preview` возвращает `nil` без ошибки: сентинел-ошибки
+  (`lexicon.ErrNotFound`) через gomobile не проходят.
+- `Scan.Get(i)` отдаёт общий `*Suggestion`: UI переключает `Selected` на месте и
+  передаёт `Scan` обратно в `Apply`. Заполнимые предложения выбраны сразу, как в TUI.
+  Карта полей (`map[string]string`) не биндится и хранится в неэкспортируемом поле.
+- Все вызовы блокирующие — Kotlin вызывает их на `Dispatchers.IO`. `context` наружу
+  не выставлен; отмена долгого `Scan` — открытый вопрос.
+- `slog` пишет в stderr, gomobile перенаправляет его в logcat.
+
+Сборка: `gomobile`/`gobind` закреплены в `go.mod` блоком `tool`.
+`task mobile:check` гоняет `gobind` (SDK не нужен) и падает, если какой-то метод
+пропущен из-за неподдерживаемых типов — запускать после любых правок API.
+`task mobile:aar` собирает `bin/ankideutsch.aar` (нужны Android SDK + NDK,
+`ANDROID_HOME`); Java-пакет `ankideutsch.mobile`.
+
+### Kotlin-приложение (следующий шаг)
+
+- Gradle-проект в `android/`, `.aar` из `task mobile:aar` подключается в `app/libs`.
+- `Bridge` на AnkiDroid API (`com.ichi2.anki.api.AddContentApi` +
+  `FlashCardsContract`): разрешение `com.ichi2.anki.permission.READ_WRITE_DATABASE`
+  (runtime-запрос); `DeckNames` — `getDeckList()`; `AddNote` — `findModelIdByName` +
+  `addNote`, позиции полей `Front`/`Back` — по `getFieldList(modelId)`; `FindNotes` —
+  query по `FlashCardsContract.Note.CONTENT_URI` с поиском `deck:"<name>"`, поля из
+  `FLDS` (разделитель `\u001f`); `UpdateField` — `getNote` + замена одного поля +
+  `updateNoteFields` (API AnkiDroid принимает только полный массив полей).
+- Экраны Compose повторяют TUI: выбор deck → добавление слова (ввод → превью →
+  подтверждение) или сканирование (список с чекбоксами → применить → итог).
+- Офлайн-словарь (~52 МБ, в памяти ~74 МБ, загрузка ~0,8 с на ноутбуке) не кладётся в
+  APK: скачивается при первом запуске (`de-compact.jsonl.gz` из GitHub Releases),
+  до этого работает live Wiktionary. Позже — SQLite/индекс вместо полной загрузки.
+- Нужно разрешение `INTERNET` (live Wiktionary, загрузка словаря).
+
+## 8. Тесты
 
 Unit-тесты лежат рядом с кодом в каждом пакете (`testdata/` для фикстур):
 
@@ -350,6 +423,11 @@ Unit-тесты лежат рядом с кодом в каждом пакете
 - `internal/flashcard` — инвариант `IsComplete` по частям речи.
 - `internal/flashcard/anki` — `httptest.Server` вместо AnkiConnect: проверка
   трансляции и формы конверта.
+- `internal/flashcard/ankidroid` — фейковый `Store`: трансляция, разбор JSON, теги,
+  невалидные ID, порядок полей в `Update`, проброс ошибок и отмена `ctx`.
+- `mobile` — in-memory `Bridge` + фейковый словарь: `Preview` (в т. ч. `nil` при
+  «не найдено»), `Add`, `Scan`/`Apply` с выбором и ошибками, выбор словаря в `NewApp`
+  (временный дамп / отсутствующий файл). Биндибельность API — `task mobile:check`.
 - `pkg/ankiconnect` — `httptest.Server`: конверт и проброс ошибок из тела.
 - `internal/deckbuilder/usecase` — трансляция `Word → Note`, `ScanDeck`/`Apply`,
   извлечение lemma (на фейках `usecasetest`).
@@ -358,7 +436,8 @@ Unit-тесты лежат рядом с кодом в каждом пакете
 
 Contract-тесты — compile-time-проверки структурного соответствия адаптеров портам:
 `var _ usecase.Dictionary = (*wiktionary.Client)(nil)`,
-`var _ usecase.Cards = (*anki.Adapter)(nil)`, `var _ usecase.Service = (*service)(nil)`.
+`var _ usecase.Cards = (*anki.Adapter)(nil)`, `var _ usecase.Cards = (*ankidroid.Adapter)(nil)`,
+`var _ ankidroid.Store = Bridge(nil)`, `var _ usecase.Service = (*service)(nil)`.
 
 Интеграционные тесты (тег `//go:build integration`) — реальные пакеты, внешний HTTP
 на `httptest`: `usecase` + `flashcard/anki` (AnkiConnect-двойник) и `usecase` +
@@ -380,8 +459,11 @@ Contract-тесты — compile-time-проверки структурного �
    сценарии `AddWord`/`ScanDeck`/`Apply`/`Decks`) + тесты.
 7. TUI (Bubble Tea) — оба режима (`internal/tui`).
 8. Связка в `cmd/anki/main.go`.
+9. Android: адаптер `flashcard/ankidroid` + фасад `mobile/` (сделано), затем
+   Kotlin-приложение в `android/` (§7).
 
 ## Открытые вопросы
 
 - Источник данных: Wiktionary (без ключа, парсинг wikitext) или платный API (ключ).
 - Выбор deck: экран-список через `DeckNames` или только флаг `-deck`.
+- Android: отмена долгого `Scan` из UI (сейчас `context` через gomobile не выставлен).
