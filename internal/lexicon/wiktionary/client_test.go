@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"anki/internal/deckbuilder/usecase"
@@ -145,5 +146,26 @@ func TestLookupMissing(t *testing.T) {
 	_, err := c.Lookup(context.Background(), "Nichtexistentwort")
 	if !errors.Is(err, lexicon.ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+// Wikimedia's User-Agent policy asks for a client name plus a way to reach its
+// maintainer; generic agents are throttled much harder (HTTP 429 after a
+// couple of requests). The agent must therefore point at the project.
+func TestRequestIdentifiesTheProject(t *testing.T) {
+	var agent string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agent = r.Header.Get("User-Agent")
+
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	c := NewClient(nil, WithBaseURL(srv.URL), WithHTTPClient(srv.Client()))
+	_, _ = c.Lookup(context.Background(), "Haus")
+
+	if !strings.Contains(agent, "https://github.com/uroborosq/anki-deutsch") {
+		t.Errorf("User-Agent = %q, want it to name the project URL", agent)
 	}
 }

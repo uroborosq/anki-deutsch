@@ -19,6 +19,13 @@ import (
 // defaultBaseURL is the German Wiktionary MediaWiki API endpoint.
 const defaultBaseURL = "https://de.wiktionary.org/w/api.php"
 
+// userAgent identifies this client to Wikimedia, as its policy requires
+// (https://meta.wikimedia.org/wiki/User-Agent_policy): a client name and a way
+// to reach the maintainer. Without one the API answers 403; with a generic one
+// (no real contact URL) requests are throttled hard and bursts of HTTP 429
+// make live lookups unreliable.
+const userAgent = "anki-deutsch/0.1 (https://github.com/uroborosq/anki-deutsch)"
+
 // Client looks up German words via the Wiktionary MediaWiki API.
 type Client struct {
 	log     *slog.Logger
@@ -107,9 +114,8 @@ func (c *Client) fetch(ctx context.Context, lemma string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("wiktionary: build request: %w", err)
 	}
-	// Wikimedia's API rejects requests without a descriptive User-Agent (HTTP
-	// 403); see https://meta.wikimedia.org/wiki/User-Agent_policy.
-	req.Header.Set("User-Agent", "anki-go/0.1 (https://github.com/; AnkiConnect deck builder)")
+
+	req.Header.Set("User-Agent", userAgent)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
