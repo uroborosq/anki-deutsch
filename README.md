@@ -144,7 +144,8 @@ Wiktionary until you tap *Download offline dictionary*, which fetches
 publish it: build `data/de-compact.sqlite` (see above), `gzip -k` it and attach
 the `.gz` to a release.
 
-The app has not been exercised on a real device with AnkiDroid yet.
+Both modes were exercised on an emulator (Android 12, x86_64, AnkiDroid 2.25.3);
+the app has not been run on a physical device yet.
 
 ## Project layout
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -269,5 +270,47 @@ func TestOpenSQLiteReadsSQLite(t *testing.T) {
 
 	if _, err := c.Lookup(context.Background(), "Obst"); err != nil {
 		t.Errorf("Lookup: %v", err)
+	}
+}
+
+// The dictionary is opened by directory + file name through a URI, so names
+// with URI metacharacters must reach the file system untouched.
+func TestSQLiteOpensOddPaths(t *testing.T) {
+	for _, name := range []string{"with space.sqlite", "q?mode=rw.sqlite", "hash#1.sqlite", "pct%20.sqlite", "ünï.sqlite"} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "dir with space?x=1")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+
+			path := filepath.Join(dir, name)
+
+			w, err := CreateSQLite(path)
+			if err != nil {
+				t.Fatalf("CreateSQLite: %v", err)
+			}
+
+			if err := w.Add(&lexicon.Word{Lemma: "Obst"}); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("dictionary not at the requested path: %v", err)
+			}
+
+			c, err := Open(path)
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			defer func() { _ = c.Close() }()
+
+			if _, err := c.Lookup(context.Background(), "Obst"); err != nil {
+				t.Errorf("Lookup: %v", err)
+			}
+		})
 	}
 }

@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	_ "modernc.org/sqlite" // pure-Go driver: no cgo on desktop, cross-compiles for Android
+	"modernc.org/sqlite/vfs"
 
 	"anki/internal/lexicon"
 )
@@ -134,21 +136,40 @@ func (w *SQLiteWriter) Close() error {
 // sqliteStore answers lookups from an SQLite dictionary without loading it.
 type sqliteStore struct {
 	db     *sql.DB
+	fs     *vfs.FS
 	lookup *sql.Stmt
 	count  int
 }
 
+// openSQLite opens the dictionary read-only through the driver's fs.FS-backed
+// VFS instead of SQLite's own Unix file layer.
+//
+// That is not a nicety: the driver's Unix layer issues raw Linux system calls
+// (lstat, open, ...) that Android's seccomp filter forbids on some ABIs, and
+// the process is killed with SIGSYS the moment the dictionary is opened (seen
+// on x86_64). Through this VFS every file access goes via Go's os package,
+// which only uses calls Android allows. It is also strictly read-only: no
+// locks and no journal files next to the dictionary.
 func openSQLite(path string) (*sqliteStore, error) {
-	// Read-only and immutable: no locks and no journal files next to the
-	// dictionary, which may live in a read-only location.
-	db, err := sql.Open("sqlite", sqliteDSN(path, url.Values{"mode": {"ro"}, "immutable": {"1"}}))
+	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("wiktextract: open sqlite: %w", err)
 	}
 
-	s := &sqliteStore{db: db}
+	name, fsys, err := vfs.New(os.DirFS(filepath.Dir(abs)))
+	if err != nil {
+		return nil, fmt.Errorf("wiktextract: open sqlite: %w", err)
+	}
+
+	db, err := sql.Open("sqlite", sqliteDSN(filepath.Base(abs), url.Values{"vfs": {name}}))
+	if err != nil {
+		_ = fsys.Close()
+		return nil, fmt.Errorf("wiktextract: open sqlite: %w", err)
+	}
+
+	s := &sqliteStore{db: db, fs: fsys}
 	if err := s.init(); err != nil {
-		_ = db.Close()
+		_ = s.close()
 		return nil, fmt.Errorf("wiktextract: open sqlite %s: %w", path, err)
 	}
 
@@ -205,8 +226,16 @@ func (s *sqliteStore) find(ctx context.Context, lemma string) (*lexicon.Word, er
 }
 
 func (s *sqliteStore) close() error {
-	_ = s.lookup.Close()
-	return s.db.Close()
+	if s.lookup != nil {
+		_ = s.lookup.Close()
+	}
+
+	err := s.db.Close()
+	if cerr := s.fs.Close(); err == nil {
+		err = cerr
+	}
+
+	return err
 }
 
 // sqliteDSN builds a URI filename, so paths with '?' or '#' survive.

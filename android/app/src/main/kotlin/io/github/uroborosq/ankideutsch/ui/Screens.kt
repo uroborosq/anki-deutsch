@@ -197,7 +197,10 @@ private fun InputScreen(screen: Screen.Input, actions: MainViewModel) {
             onValueChange = actions::setWord,
             label = { Text("German word") },
             singleLine = true,
-            enabled = !screen.busy,
+            // Read-only rather than disabled while a lookup runs: a disabled
+            // field drops focus, and the keyboard would be gone when a failed
+            // lookup returns here to let the user fix a typo.
+            readOnly = screen.busy,
             keyboardOptions = KeyboardOptions(
                 // German nouns are capitalized: do not let the keyboard decide.
                 capitalization = KeyboardCapitalization.None,
