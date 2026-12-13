@@ -44,11 +44,12 @@ const lookupTimeout = 20 * time.Second
 // Kotlin. Its method set is identical to ankidroid.Store, which it satisfies
 // structurally; see that interface for the JSON shapes.
 //
-// The Kotlin side owns the note type (model) mapping: it resolves the "Front"
-// and "Back" field names to field positions of the configured model.
+// The note type is defined in Go (flashcard.DefaultNoteType) and handed to
+// AddNote as JSON. The Kotlin side finds or creates it in AnkiDroid and maps
+// the field names to the field positions of that note type.
 type Bridge interface {
 	DeckNames() (string, error)
-	AddNote(deck, front, back, tags string) (int64, error)
+	AddNote(deck, noteType, front, back, translation, tags string) (int64, error)
 	FindNotes(deck string) (string, error)
 	UpdateField(noteID int64, field, value string) error
 }
@@ -245,20 +246,26 @@ func (a *App) Apply(scan *Scan) (*ApplyResult, error) {
 	return &ApplyResult{Updated: updated, Failed: failed}, nil
 }
 
-// Note is a card as shown to and edited by the user. Tags is space-separated.
+// Note is a card as shown to and edited by the user. Translation is the
+// question of the reverse (Russian to German) card; empty means the note gets
+// no reverse card. Tags is space-separated.
 type Note struct {
-	ID    int64
-	Front string
-	Back  string
-	Tags  string
+	ID          int64
+	Front       string
+	Back        string
+	Translation string
+	Tags        string
 }
 
 func fromNote(n flashcard.Note) *Note {
-	return &Note{ID: int64(n.ID), Front: n.Front, Back: n.Back, Tags: strings.Join(n.Tags, " ")}
+	return &Note{
+		ID: int64(n.ID), Front: n.Front, Back: n.Back, Translation: n.Translation,
+		Tags: strings.Join(n.Tags, " "),
+	}
 }
 
 func (n *Note) toNote() flashcard.Note {
-	return flashcard.Note{Front: n.Front, Back: n.Back, Tags: strings.Fields(n.Tags)}
+	return flashcard.Note{Front: n.Front, Back: n.Back, Translation: n.Translation, Tags: strings.Fields(n.Tags)}
 }
 
 // StringList is a read-only list of strings (gomobile cannot bind []string).

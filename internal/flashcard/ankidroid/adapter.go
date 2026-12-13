@@ -26,22 +26,57 @@ import (
 type Store interface {
 	// DeckNames returns all deck names as a JSON array of strings.
 	DeckNames() (string, error)
-	// AddNote creates a note with the given Front/Back fields in deck and
-	// returns its id. tags is space-separated, as in Anki itself.
-	AddNote(deck, front, back, tags string) (int64, error)
+	// AddNote creates a note with the given Front/Back/Translation fields in
+	// deck and returns its id. tags is space-separated, as in Anki itself.
+	//
+	// noteType is the note type to create the note with, as the JSON object
+	// {"name": string, "fields": [string], "templates": [{"name": string,
+	// "question": string, "answer": string}], "css": string}. The bridge
+	// creates it in AnkiDroid when no note type of that name exists, and fails
+	// when one exists without all of the fields.
+	AddNote(deck, noteType, front, back, translation, tags string) (int64, error)
 	// FindNotes returns the notes of deck as a JSON array of
-	// {"id": int, "front": string, "back": string, "tags": [string]}.
+	// {"id": int, "front": string, "back": string, "translation": string,
+	// "tags": [string]}; translation is empty for a note whose type has no
+	// Translation field.
 	FindNotes(deck string) (string, error)
-	// UpdateField overwrites one named field ("Front"/"Back") of a note.
+	// UpdateField overwrites one named field of a note. A field the note's
+	// type does not have is skipped without an error.
 	UpdateField(noteID int64, field, value string) error
+}
+
+// noteTypeDTO is the noteType argument of AddNote.
+type noteTypeDTO struct {
+	Name      string        `json:"name"`
+	Fields    []string      `json:"fields"`
+	Templates []templateDTO `json:"templates"`
+	CSS       string        `json:"css"`
+}
+
+type templateDTO struct {
+	Name     string `json:"name"`
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+}
+
+func encodeNoteType(nt flashcard.NoteType) (string, error) {
+	dto := noteTypeDTO{Name: nt.Name, Fields: nt.Fields, CSS: nt.CSS}
+	for _, t := range nt.Templates {
+		dto.Templates = append(dto.Templates, templateDTO{Name: t.Name, Question: t.Question, Answer: t.Answer})
+	}
+
+	raw, err := json.Marshal(dto)
+
+	return string(raw), err
 }
 
 // noteDTO is one element of the FindNotes JSON array.
 type noteDTO struct {
-	ID    int64    `json:"id"`
-	Front string   `json:"front"`
-	Back  string   `json:"back"`
-	Tags  []string `json:"tags"`
+	ID          int64    `json:"id"`
+	Front       string   `json:"front"`
+	Back        string   `json:"back"`
+	Translation string   `json:"translation"`
+	Tags        []string `json:"tags"`
 }
 
 // Adapter implements the deckbuilder Cards port on top of a Store.
@@ -63,7 +98,14 @@ func (a *Adapter) Add(ctx context.Context, deck flashcard.DeckName, note flashca
 		return 0, err
 	}
 
-	id, err := a.store.AddNote(string(deck), note.Front, note.Back, strings.Join(note.Tags, " "))
+	noteType, err := encodeNoteType(flashcard.DefaultNoteType())
+	if err != nil {
+		return 0, fmt.Errorf("ankidroid: encode note type: %w", err)
+	}
+
+	id, err := a.store.AddNote(
+		string(deck), noteType, note.Front, note.Back, note.Translation, strings.Join(note.Tags, " "),
+	)
 	if err != nil {
 		return 0, fmt.Errorf("ankidroid: add note: %w", err)
 	}
@@ -122,7 +164,9 @@ func (a *Adapter) FindIncomplete(ctx context.Context, deck flashcard.DeckName) (
 			return nil, fmt.Errorf("ankidroid: find notes: invalid note id %d", d.ID)
 		}
 
-		note := flashcard.Note{ID: uint64(d.ID), Front: d.Front, Back: d.Back, Tags: d.Tags}
+		note := flashcard.Note{
+			ID: uint64(d.ID), Front: d.Front, Back: d.Back, Translation: d.Translation, Tags: d.Tags,
+		}
 		if !note.IsComplete() {
 			incomplete = append(incomplete, note)
 		}

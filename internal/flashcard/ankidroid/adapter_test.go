@@ -2,6 +2,7 @@ package ankidroid_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -21,14 +22,17 @@ type fakeStore struct {
 	notes   string
 	err     error
 	addID   int64
-	added   []string // deck|front|back|tags
+	added   []string // deck|front|back|translation|tags
+	types   []string // the noteType JSON of each AddNote
 	updated []string // id:field=value
 }
 
 func (f *fakeStore) DeckNames() (string, error) { return f.decks, f.err }
 
-func (f *fakeStore) AddNote(deck, front, back, tags string) (int64, error) {
-	f.added = append(f.added, deck+"|"+front+"|"+back+"|"+tags)
+func (f *fakeStore) AddNote(deck, noteType, front, back, translation, tags string) (int64, error) {
+	f.added = append(f.added, deck+"|"+front+"|"+back+"|"+translation+"|"+tags)
+	f.types = append(f.types, noteType)
+
 	return f.addID, f.err
 }
 
@@ -44,7 +48,7 @@ func TestAdd(t *testing.T) {
 	a := ankidroid.NewAdapter(store)
 
 	id, err := a.Add(context.Background(), "DEUTSCH", flashcard.Note{
-		Front: "das Haus", Back: "дом", Tags: []string{"de", "noun"},
+		Front: "das Haus", Back: "дом\nPlural: die Häuser", Translation: "дом", Tags: []string{"de", "noun"},
 	})
 	if err != nil {
 		t.Fatalf("Add: %v", err)
@@ -54,9 +58,49 @@ func TestAdd(t *testing.T) {
 		t.Fatalf("id = %d, want 42", id)
 	}
 
-	want := []string{"DEUTSCH|das Haus|дом|de noun"}
+	want := []string{"DEUTSCH|das Haus|дом\nPlural: die Häuser|дом|de noun"}
 	if !reflect.DeepEqual(store.added, want) {
 		t.Fatalf("added = %q, want %q", store.added, want)
+	}
+}
+
+// The note type is defined once, in Go; Kotlin gets it with every add and
+// creates it in AnkiDroid when it is missing.
+func TestAddPassesNoteType(t *testing.T) {
+	store := &fakeStore{addID: 42}
+	a := ankidroid.NewAdapter(store)
+
+	if _, err := a.Add(context.Background(), "DEUTSCH", flashcard.Note{Front: "das Haus"}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+
+	var got struct {
+		Name      string   `json:"name"`
+		Fields    []string `json:"fields"`
+		Templates []struct {
+			Name     string `json:"name"`
+			Question string `json:"question"`
+			Answer   string `json:"answer"`
+		} `json:"templates"`
+		CSS string `json:"css"`
+	}
+	if err := json.Unmarshal([]byte(store.types[0]), &got); err != nil {
+		t.Fatalf("noteType is not JSON: %v\n%s", err, store.types[0])
+	}
+
+	want := flashcard.DefaultNoteType()
+	if got.Name != want.Name || !reflect.DeepEqual(got.Fields, want.Fields) || got.CSS != want.CSS {
+		t.Errorf("noteType = %+v, want %+v", got, want)
+	}
+
+	if len(got.Templates) != len(want.Templates) {
+		t.Fatalf("got %d templates, want %d", len(got.Templates), len(want.Templates))
+	}
+
+	for i, tm := range want.Templates {
+		if g := got.Templates[i]; g.Name != tm.Name || g.Question != tm.Question || g.Answer != tm.Answer {
+			t.Errorf("template %d = %+v, want %+v", i, g, tm)
+		}
 	}
 }
 
@@ -92,7 +136,7 @@ func TestDecksBadJSON(t *testing.T) {
 
 func TestFindIncomplete(t *testing.T) {
 	a := ankidroid.NewAdapter(&fakeStore{notes: `[
-		{"id": 1, "front": "Haus", "back": "", "tags": ["de"]},
+		{"id": 1, "front": "Haus", "back": "", "translation": "моё", "tags": ["de"]},
 		{"id": 2, "front": "Baum", "back": "дерево", "tags": []},
 		{"id": 3, "front": "gehen", "back": "  "}
 	]`})
@@ -103,7 +147,7 @@ func TestFindIncomplete(t *testing.T) {
 	}
 
 	want := []flashcard.Note{
-		{ID: 1, Front: "Haus", Back: "", Tags: []string{"de"}},
+		{ID: 1, Front: "Haus", Back: "", Translation: "моё", Tags: []string{"de"}},
 		{ID: 3, Front: "gehen", Back: "  "},
 	}
 	if !reflect.DeepEqual(got, want) {

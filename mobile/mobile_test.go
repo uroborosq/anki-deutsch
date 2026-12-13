@@ -19,6 +19,7 @@ import (
 type memBridge struct {
 	decks   []string
 	notes   map[int64][2]string // id -> front, back
+	russian map[int64]string    // id -> translation
 	tags    map[int64]string
 	nextID  int64
 	updates []string
@@ -29,6 +30,7 @@ func newMemBridge() *memBridge {
 	return &memBridge{
 		decks:   []string{"DEUTSCH", "Default"},
 		notes:   map[int64][2]string{},
+		russian: map[int64]string{},
 		tags:    map[int64]string{},
 		nextID:  100,
 		failIDs: map[int64]bool{},
@@ -40,9 +42,10 @@ func (b *memBridge) DeckNames() (string, error) {
 	return string(raw), err
 }
 
-func (b *memBridge) AddNote(_, front, back, tags string) (int64, error) {
+func (b *memBridge) AddNote(_, _, front, back, translation, tags string) (int64, error) {
 	b.nextID++
 	b.notes[b.nextID] = [2]string{front, back}
+	b.russian[b.nextID] = translation
 	b.tags[b.nextID] = tags
 
 	return b.nextID, nil
@@ -264,6 +267,11 @@ func TestPreviewAndAdd(t *testing.T) {
 	id, err := app.Add("DEUTSCH", n)
 	if err != nil {
 		t.Fatalf("Add: %v", err)
+	}
+
+	// The preview carries the reverse question, and it reaches AnkiDroid.
+	if n.Translation != "дом" || bridge.russian[id] != "дом" {
+		t.Fatalf("Translation: preview %q, stored %q, want дом", n.Translation, bridge.russian[id])
 	}
 
 	if bridge.notes[id][0] != n.Front || bridge.tags[id] != "de noun" {
