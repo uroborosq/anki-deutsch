@@ -26,6 +26,11 @@ func update(t *testing.T, m *Model, msg tea.Msg) (*Model, tea.Cmd) {
 	return got, cmd
 }
 
+// oneVariant is the lookup result of a word with a single card variant.
+func oneVariant(note flashcard.Note) previewDoneMsg {
+	return previewDoneMsg{variants: []deckbuilder.Variant{{Note: note}}}
+}
+
 func TestNewSkipsDeckPickWithDefaultDeck(t *testing.T) {
 	m := New(usecasetest.FakeService{}, "Default")
 	if m.state != stateModePick {
@@ -91,8 +96,8 @@ func TestDecksErrMsgStaysOnDeckPick(t *testing.T) {
 func TestAddFlowSuccess(t *testing.T) {
 	note := flashcard.Note{Front: "der Hund", Back: "собака", Tags: []string{"german", "auto"}}
 	svc := usecasetest.FakeService{
-		PreviewWordFunc: func(_ context.Context, lemma string) (flashcard.Note, error) {
-			return note, nil
+		PreviewWordFunc: func(_ context.Context, lemma string) ([]deckbuilder.Variant, error) {
+			return []deckbuilder.Variant{{Note: note, Preselected: true}}, nil
 		},
 		AddNoteFunc: func(_ context.Context, deck flashcard.DeckName, n flashcard.Note) (uint64, error) {
 			return 42, nil
@@ -119,7 +124,7 @@ func TestAddFlowSuccess(t *testing.T) {
 	}
 
 	// The lookup result lands on the preview screen — nothing is added yet.
-	m, _ = update(t, m, previewDoneMsg{note: note})
+	m, _ = update(t, m, oneVariant(note))
 	if m.state != stateAddPreview {
 		t.Fatalf("state = %d, want stateAddPreview", m.state)
 	}
@@ -167,7 +172,7 @@ func TestAddPreviewCancel(t *testing.T) {
 	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnter}) // -> add input
 	m.input.SetValue("Hund")
 	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnter}) // -> loading
-	m, _ = update(t, m, previewDoneMsg{note: note})     // -> preview
+	m, _ = update(t, m, oneVariant(note))               // -> preview
 
 	// Esc on the preview discards it and returns to the input, keeping the word.
 	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEsc})
@@ -200,8 +205,8 @@ func TestInputClearKey(t *testing.T) {
 // the user can correct a typo instead of retyping it.
 func TestInputKeptOnLookupError(t *testing.T) {
 	svc := usecasetest.FakeService{
-		PreviewWordFunc: func(_ context.Context, _ string) (flashcard.Note, error) {
-			return flashcard.Note{}, errors.New("not found")
+		PreviewWordFunc: func(_ context.Context, _ string) ([]deckbuilder.Variant, error) {
+			return nil, errors.New("not found")
 		},
 	}
 	m := New(svc, "Deutsch")
@@ -230,8 +235,8 @@ func TestInputKeptOnLookupError(t *testing.T) {
 func TestInputClearedAfterSuccess(t *testing.T) {
 	note := flashcard.Note{Front: "der Hund", Back: "собака"}
 	svc := usecasetest.FakeService{
-		PreviewWordFunc: func(_ context.Context, _ string) (flashcard.Note, error) {
-			return note, nil
+		PreviewWordFunc: func(_ context.Context, _ string) ([]deckbuilder.Variant, error) {
+			return []deckbuilder.Variant{{Note: note, Preselected: true}}, nil
 		},
 		AddNoteFunc: func(_ context.Context, _ flashcard.DeckName, _ flashcard.Note) (uint64, error) {
 			return 1, nil
@@ -241,7 +246,7 @@ func TestInputClearedAfterSuccess(t *testing.T) {
 	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnter}) // -> add input
 	m.input.SetValue("Hund")
 	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnter}) // -> loading
-	m, _ = update(t, m, previewDoneMsg{note: note})     // -> preview
+	m, _ = update(t, m, oneVariant(note))               // -> preview
 	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnter}) // -> saving
 	m, _ = update(t, m, addDoneMsg{id: 1})              // -> result
 
@@ -261,7 +266,7 @@ func TestAddPreviewEditSaves(t *testing.T) {
 	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnter}) // -> add input
 	m.input.SetValue("Hund")
 	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnter}) // -> loading
-	m, _ = update(t, m, previewDoneMsg{note: note})     // -> preview
+	m, _ = update(t, m, oneVariant(note))               // -> preview
 
 	// 'e' opens the editor seeded from the preview.
 	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
@@ -302,9 +307,9 @@ func TestAddPreviewEditSaves(t *testing.T) {
 // opens the editor on a blank card, then reuses the edit→preview→add path.
 func TestAddManualEntry(t *testing.T) {
 	svc := usecasetest.FakeService{
-		PreviewWordFunc: func(_ context.Context, _ string) (flashcard.Note, error) {
+		PreviewWordFunc: func(_ context.Context, _ string) ([]deckbuilder.Variant, error) {
 			t.Fatal("manual add must not call the dictionary")
-			return flashcard.Note{}, nil
+			return nil, nil
 		},
 		AddNoteFunc: func(_ context.Context, _ flashcard.DeckName, _ flashcard.Note) (uint64, error) {
 			return 7, nil
@@ -387,7 +392,7 @@ func TestAddPreviewEditCancelDiscards(t *testing.T) {
 	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnter}) // -> add input
 	m.input.SetValue("Hund")
 	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyEnter}) // -> loading
-	m, _ = update(t, m, previewDoneMsg{note: note})     // -> preview
+	m, _ = update(t, m, oneVariant(note))               // -> preview
 
 	m, _ = update(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
 	m.editFront.SetValue("changed")
@@ -405,8 +410,8 @@ func TestAddPreviewEditCancelDiscards(t *testing.T) {
 
 func TestAddFlowLookupError(t *testing.T) {
 	svc := usecasetest.FakeService{
-		PreviewWordFunc: func(_ context.Context, _ string) (flashcard.Note, error) {
-			return flashcard.Note{}, errors.New("not found")
+		PreviewWordFunc: func(_ context.Context, _ string) ([]deckbuilder.Variant, error) {
+			return nil, errors.New("not found")
 		},
 	}
 	m := New(svc, "Deutsch")
@@ -497,7 +502,7 @@ func TestScanFlow(t *testing.T) {
 	}
 
 	// Apply result shows the summary.
-	m, _ = update(t, m, applyDoneMsg{updated: 1, skipped: 0})
+	m, _ = update(t, m, applyDoneMsg{updated: 1, failed: 0})
 	if m.state != stateScanSummary {
 		t.Fatalf("state = %d, want stateScanSummary", m.state)
 	}
@@ -520,8 +525,8 @@ func TestCommandsCallService(t *testing.T) {
 		DecksFunc: func(_ context.Context) ([]flashcard.DeckName, error) {
 			return []flashcard.DeckName{"A"}, nil
 		},
-		PreviewWordFunc: func(_ context.Context, _ string) (flashcard.Note, error) {
-			return flashcard.Note{Front: "der Hund"}, nil
+		PreviewWordFunc: func(_ context.Context, _ string) ([]deckbuilder.Variant, error) {
+			return []deckbuilder.Variant{{Note: flashcard.Note{Front: "der Hund"}, Preselected: true}}, nil
 		},
 		AddNoteFunc: func(_ context.Context, _ flashcard.DeckName, _ flashcard.Note) (uint64, error) {
 			return 7, nil
@@ -538,7 +543,7 @@ func TestCommandsCallService(t *testing.T) {
 		t.Fatalf("decksCmd returned %#v", msg)
 	}
 
-	if msg := previewWordCmd(svc, "Hund")(); msg.(previewDoneMsg).note.Front != "der Hund" {
+	if msg := previewWordCmd(svc, "Hund")(); msg.(previewDoneMsg).variants[0].Note.Front != "der Hund" {
 		t.Fatalf("previewWordCmd returned %#v", msg)
 	}
 
@@ -551,7 +556,7 @@ func TestCommandsCallService(t *testing.T) {
 	}
 
 	got := applyCmd(svc, []deckbuilder.Suggestion{{NoteID: 1}})().(applyDoneMsg)
-	if got.updated != 1 || got.skipped != 2 {
+	if got.updated != 1 || got.failed != 2 {
 		t.Fatalf("applyCmd returned %#v", got)
 	}
 
@@ -560,8 +565,8 @@ func TestCommandsCallService(t *testing.T) {
 		DecksFunc: func(_ context.Context) ([]flashcard.DeckName, error) {
 			return nil, errors.New("x")
 		},
-		PreviewWordFunc: func(_ context.Context, _ string) (flashcard.Note, error) {
-			return flashcard.Note{}, errors.New("x")
+		PreviewWordFunc: func(_ context.Context, _ string) ([]deckbuilder.Variant, error) {
+			return nil, errors.New("x")
 		},
 		AddNoteFunc: func(_ context.Context, _ flashcard.DeckName, _ flashcard.Note) (uint64, error) {
 			return 0, errors.New("x")

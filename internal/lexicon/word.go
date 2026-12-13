@@ -76,4 +76,13 @@ type Word struct {
 	// Adjective.
 	Comparative string
 	Superlative string
+
+	ProperName bool // kaikki pos "name": surname, toponym
+}
+
+// Match is one spelling suggested for a partly typed word, with every entry
+// spelled that way (dump order).
+type Match struct {
+	Lemma string
+	Words []Word
 }

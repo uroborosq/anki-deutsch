@@ -51,7 +51,7 @@
   `IsComplete(Note) bool`.
 - `deckbuilder/suggestion.go` — `Suggestion`.
 - `deckbuilder/usecase` — определения **outbound-портов** `Dictionary`, `Cards`;
-  **inbound-порт** `Service` (интерфейс с `AddWord`, `ScanDeck`, `Apply`, `Decks`),
+  **inbound-порт** `Service` (интерфейс с `PreviewWord`, `AddNote`, `Complete`, `ScanDeck`, `Apply`, `Decks`),
   который реализует приватный `service` (заглушки) и от которого зависит TUI.
 - `pkg/ankiconnect` — сигнатуры методов-действий (`AddNote`, `DeckNames`,
   `FindNotes`, `NotesInfo`, `UpdateNoteFields`) с заглушками.
@@ -73,7 +73,7 @@ read-only.
 | **A** | `pkg/ankiconnect` | — (независим) | Починить `getRequest` (чтение `{result,error}` из тела), реализовать действия |
 | **B** | `internal/lexicon/wiktionary` | `lexicon.Word` | Запрос к German Wiktionary, парсер шаблонов → `lexicon.Word` |
 | **C** | `internal/flashcard` (+ `anki/`) | `pkg/ankiconnect` методы, `usecase.Cards` | `IsComplete` инвариант; адаптер `anki` реализует `Cards` через клиент |
-| **D** | `internal/deckbuilder/usecase` | `lexicon.Word`, `flashcard.Note`, порты | Трансляция `Word→Note`, сценарии `AddWord/ScanDeck/Apply/Decks` |
+| **D** | `internal/deckbuilder/usecase` | `lexicon.Word`, `flashcard.Note`, порты | Трансляция `Word→Note`, сценарии `PreviewWord/AddNote/Complete/ScanDeck/Apply/Decks` |
 | **E** | `internal/tui` | `usecase.Service` (inbound-порт) | Bubble Tea: модель, состояния, команды, стили |
 
 Заметки по зависимостям:
@@ -107,7 +107,7 @@ read-only.
   `IsComplete`.
 - **D `deckbuilder/usecase`** — на фейках `Dictionary`/`Cards` из `usecasetest`:
   golden-тесты трансляции `Word→Note` по всем частям речи; сценарии
-  `AddWord/ScanDeck/Apply/Decks`; извлечение lemma из Front (артикль/`sich`);
+  `PreviewWord/AddNote/Complete/ScanDeck/Apply/Decks`; извлечение lemma из Front (артикль/`sich`);
   пометка `Skipped` при «не найдено».
 - **E `tui`** — чистые переходы `Update(msg) -> model` на фейке `Service`: подаём
   `decksMsg`/`lookupDoneMsg`/`scanDoneMsg`/`applyDoneMsg` и ошибки, проверяем
@@ -143,7 +143,7 @@ compile-time-проверку:
 Интеграционные тесты (реальные пакеты, но внешние сервисы — на `httptest`):
 
 - `internal/flashcard/anki` поверх `httptest`-двойника AnkiConnect, состыкованный с
-  `deckbuilder/usecase`: сценарии `AddWord` и `ScanDeck→Apply` целиком на фейковом
+  `deckbuilder/usecase`: сценарии `PreviewWord→AddNote` и `ScanDeck→Apply` целиком на фейковом
   HTTP, без моков портов (проверяем реальную трансляцию + конверт вместе).
 - `lexicon/wiktionary` поверх `httptest` с сохранённым ответом MediaWiki,
   состыкованный с `usecase`: lookup→трансляция→`Note`.

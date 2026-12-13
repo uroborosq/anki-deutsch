@@ -3,7 +3,9 @@ package wiktextract
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,8 +15,8 @@ import (
 	"anki/internal/lexicon"
 )
 
-// buildSQLite writes words into a fresh SQLite dictionary and opens it.
-func buildSQLite(t *testing.T, words ...*lexicon.Word) *Client {
+// writeDict writes words into a fresh SQLite dictionary and returns its path.
+func writeDict(t testing.TB, words ...*lexicon.Word) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), "dict.sqlite")
@@ -34,7 +36,14 @@ func buildSQLite(t *testing.T, words ...*lexicon.Word) *Client {
 		t.Fatalf("Close writer: %v", err)
 	}
 
-	c, err := Open(path)
+	return path
+}
+
+// buildDict writes words into a fresh SQLite dictionary and opens it.
+func buildDict(t *testing.T, words ...*lexicon.Word) *Client {
+	t.Helper()
+
+	c, err := Open(writeDict(t, words...))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -52,92 +61,141 @@ func TestSQLiteLookupExact(t *testing.T) {
 		Russian:      []string{"фрукты"},
 		Definitions:  []string{"essbare Früchte"},
 	}
-	c := buildSQLite(t, obst)
+	c := buildDict(t, obst)
 
-	got, err := c.Lookup(context.Background(), "Obst")
+	words, err := c.Lookup(context.Background(), "Obst")
 	if err != nil {
 		t.Fatalf("Lookup: %v", err)
 	}
 
-	if !reflect.DeepEqual(got, obst) {
-		t.Errorf("Lookup = %+v, want %+v", got, obst)
+	if want := []lexicon.Word{*obst}; !reflect.DeepEqual(words, want) {
+		t.Errorf("Lookup = %+v, want %+v", words, want)
 	}
 }
 
 func TestSQLiteLookupFoldsCase(t *testing.T) {
-	c := buildSQLite(t, &lexicon.Word{Lemma: "Obst"}, &lexicon.Word{Lemma: "Ärger"})
+	c := buildDict(t, &lexicon.Word{Lemma: "Obst"}, &lexicon.Word{Lemma: "Ärger"})
 
 	for query, want := range map[string]string{"obst": "Obst", "ÄRGER": "Ärger"} {
-		got, err := c.Lookup(context.Background(), query)
+		words, err := c.Lookup(context.Background(), query)
 		if err != nil {
 			t.Errorf("Lookup %q: %v", query, err)
 			continue
 		}
 
-		if got.Lemma != want {
-			t.Errorf("Lookup %q = %q, want %q", query, got.Lemma, want)
+		if len(words) != 1 || words[0].Lemma != want {
+			t.Errorf("Lookup %q = %+v, want one %q", query, words, want)
 		}
 	}
 }
 
-func TestSQLiteExactBeatsFolded(t *testing.T) {
-	c := buildSQLite(t,
-		&lexicon.Word{Lemma: "Morgen", PartOfSpeech: lexicon.Noun},
-		&lexicon.Word{Lemma: "morgen", PartOfSpeech: lexicon.Unknown},
+func TestLookupReturnsAllEntries(t *testing.T) {
+	c := buildDict(t,
+		&lexicon.Word{Lemma: "See", PartOfSpeech: lexicon.Noun, Gender: lexicon.Masculine},
+		&lexicon.Word{Lemma: "See", PartOfSpeech: lexicon.Noun, Gender: lexicon.Feminine},
+		&lexicon.Word{Lemma: "Seele", PartOfSpeech: lexicon.Noun, Gender: lexicon.Feminine},
 	)
 
-	for _, lemma := range []string{"Morgen", "morgen"} {
-		got, err := c.Lookup(context.Background(), lemma)
-		if err != nil {
-			t.Fatalf("Lookup %q: %v", lemma, err)
-		}
-
-		if got.Lemma != lemma {
-			t.Errorf("Lookup %q = %q", lemma, got.Lemma)
-		}
-	}
-
-	// Neither casing matches exactly: the first entry stored wins.
-	got, err := c.Lookup(context.Background(), "MORGEN")
-	if err != nil {
-		t.Fatalf("Lookup MORGEN: %v", err)
-	}
-
-	if got.Lemma != "Morgen" {
-		t.Errorf("Lookup MORGEN = %q, want Morgen", got.Lemma)
-	}
-}
-
-func TestSQLiteFirstEntryWins(t *testing.T) {
-	c := buildSQLite(t,
-		&lexicon.Word{Lemma: "Bank", Plural: "Bänke"},
-		&lexicon.Word{Lemma: "Bank", Plural: "Banken"},
-	)
-
-	got, err := c.Lookup(context.Background(), "Bank")
+	words, err := c.Lookup(context.Background(), "See")
 	if err != nil {
 		t.Fatalf("Lookup: %v", err)
 	}
 
-	if got.Plural != "Bänke" {
-		t.Errorf("Plural = %q, want Bänke", got.Plural)
+	if len(words) != 2 {
+		t.Fatalf("Lookup See = %d words, want 2: %+v", len(words), words)
 	}
 
-	if c.Len() != 1 {
-		t.Errorf("Len = %d, want 1", c.Len())
+	if words[0].Gender != lexicon.Masculine || words[1].Gender != lexicon.Feminine {
+		t.Errorf("genders = %v, %v, want masculine then feminine", words[0].Gender, words[1].Gender)
+	}
+
+	if c.Len() != 3 {
+		t.Errorf("Len = %d, want 3", c.Len())
 	}
 }
 
-func TestSQLiteNotFound(t *testing.T) {
-	c := buildSQLite(t, &lexicon.Word{Lemma: "Obst"})
+func TestLookupIgnoresCase(t *testing.T) {
+	c := buildDict(t,
+		&lexicon.Word{Lemma: "Schmuck", PartOfSpeech: lexicon.Noun},
+		&lexicon.Word{Lemma: "schmuck", PartOfSpeech: lexicon.Adjective},
+	)
 
-	if _, err := c.Lookup(context.Background(), "Nichtdawort"); !errors.Is(err, lexicon.ErrNotFound) {
+	for _, query := range []string{"schmuck", "SCHMUCK"} {
+		words, err := c.Lookup(context.Background(), query)
+		if err != nil {
+			t.Fatalf("Lookup %q: %v", query, err)
+		}
+
+		if len(words) != 2 {
+			t.Fatalf("Lookup %q = %d words, want 2", query, len(words))
+		}
+
+		if words[0].Lemma != "Schmuck" || words[1].Lemma != "schmuck" {
+			t.Errorf("Lookup %q = %q, %q, want insertion order Schmuck, schmuck", query, words[0].Lemma, words[1].Lemma)
+		}
+	}
+}
+
+func TestLookupNotFound(t *testing.T) {
+	c := buildDict(t, &lexicon.Word{Lemma: "Obst"})
+
+	words, err := c.Lookup(context.Background(), "Nichtdawort")
+	if !errors.Is(err, lexicon.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+
+	if words != nil {
+		t.Errorf("words = %+v, want nil", words)
+	}
+}
+
+// Add stores a usefulness rank per entry: 0 a translated word, 1 an
+// untranslated one, 2 a proper name.
+func TestSQLiteWriterStoresRank(t *testing.T) {
+	path := writeDict(t,
+		&lexicon.Word{Lemma: "Haus", PartOfSpeech: lexicon.Noun, Russian: []string{"дом"}},
+		&lexicon.Word{Lemma: "schnell", PartOfSpeech: lexicon.Adjective},
+		&lexicon.Word{Lemma: "Schmuck", ProperName: true, Russian: []string{"Шмук"}},
+	)
+
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	rows, err := db.Query("SELECT lemma, rank FROM words ORDER BY id")
+	if err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	got := map[string]int{}
+
+	for rows.Next() {
+		var (
+			lemma string
+			rank  int
+		)
+
+		if err := rows.Scan(&lemma, &rank); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+
+		got[lemma] = rank
+	}
+
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+
+	if want := map[string]int{"Haus": 0, "schnell": 1, "Schmuck": 2}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ranks = %v, want %v", got, want)
 	}
 }
 
 func TestSQLiteLen(t *testing.T) {
-	c := buildSQLite(t, &lexicon.Word{Lemma: "a"}, &lexicon.Word{Lemma: "b"}, &lexicon.Word{Lemma: "c"})
+	c := buildDict(t, &lexicon.Word{Lemma: "a"}, &lexicon.Word{Lemma: "b"}, &lexicon.Word{Lemma: "c"})
 
 	if c.Len() != 3 {
 		t.Errorf("Len = %d, want 3", c.Len())
@@ -145,7 +203,7 @@ func TestSQLiteLen(t *testing.T) {
 }
 
 func TestSQLiteSkipsEmptyLemma(t *testing.T) {
-	c := buildSQLite(t, &lexicon.Word{Lemma: ""}, &lexicon.Word{Lemma: "Obst"})
+	c := buildDict(t, &lexicon.Word{Lemma: ""}, &lexicon.Word{Lemma: "Obst"})
 
 	if c.Len() != 1 {
 		t.Errorf("Len = %d, want 1", c.Len())
@@ -153,7 +211,7 @@ func TestSQLiteSkipsEmptyLemma(t *testing.T) {
 }
 
 func TestSQLiteLookupHonorsContext(t *testing.T) {
-	c := buildSQLite(t, &lexicon.Word{Lemma: "Obst"})
+	c := buildDict(t, &lexicon.Word{Lemma: "Obst"})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -196,73 +254,55 @@ func TestCreateSQLiteReplacesExistingFile(t *testing.T) {
 	}
 }
 
-func TestOpenRejectsUnknownSchemaVersion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "dict.sqlite")
+// A schema-1 dictionary (one entry per lemma) and the old JSONL dump are both
+// refused with a message saying what to do.
+func TestOpenRejectsOldFormats(t *testing.T) {
+	v1 := writeDict(t, &lexicon.Word{Lemma: "Obst"})
 
-	w, err := CreateSQLite(path)
-	if err != nil {
-		t.Fatalf("CreateSQLite: %v", err)
-	}
-
-	if err := w.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", v1)
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
 
-	if _, err := db.Exec("PRAGMA user_version = 99"); err != nil {
+	if _, err := db.Exec("PRAGMA user_version = 1"); err != nil {
 		t.Fatalf("set user_version: %v", err)
 	}
 
 	_ = db.Close()
 
-	_, err = Open(path)
-	if err == nil || !strings.Contains(err.Error(), "99") {
-		t.Errorf("Open err = %v, want a schema version error naming 99", err)
-	}
-}
-
-func TestOpenStillReadsJSONL(t *testing.T) {
-	c, err := Open(writeCompact(t))
+	line, err := json.Marshal(lexicon.Word{Lemma: "Haus"})
 	if err != nil {
-		t.Fatalf("Open: %v", err)
+		t.Fatal(err)
 	}
 
-	if _, err := c.Lookup(context.Background(), "Haus"); err != nil {
-		t.Errorf("Lookup Haus: %v", err)
+	jsonl := filepath.Join(t.TempDir(), "de-compact.jsonl")
+	if err := os.WriteFile(jsonl, append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
-	if err := c.Close(); err != nil {
-		t.Errorf("Close: %v", err)
-	}
-}
+	for _, tc := range []struct{ path, want string }{
+		{v1, "schema version 1"},
+		{jsonl, "is not an SQLite dictionary — rebuild it with: task dict"},
+	} {
+		for name, open := range map[string]func(string) (*Client, error){"Open": Open, "OpenSQLite": OpenSQLite} {
+			c, err := open(tc.path)
+			if err == nil {
+				_ = c.Close()
 
-func TestOpenSQLiteRejectsJSONL(t *testing.T) {
-	if _, err := OpenSQLite(writeCompact(t)); err == nil {
-		t.Fatal("OpenSQLite of a JSONL dump: want an error")
+				t.Errorf("%s(%s): want an error", name, filepath.Base(tc.path))
+
+				continue
+			}
+
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s(%s) err = %v, want it to contain %q", name, filepath.Base(tc.path), err, tc.want)
+			}
+		}
 	}
 }
 
 func TestOpenSQLiteReadsSQLite(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "dict.sqlite")
-
-	w, err := CreateSQLite(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := w.Add(&lexicon.Word{Lemma: "Obst"}); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	c, err := OpenSQLite(path)
+	c, err := OpenSQLite(writeDict(t, &lexicon.Word{Lemma: "Obst"}))
 	if err != nil {
 		t.Fatalf("OpenSQLite: %v", err)
 	}
@@ -270,6 +310,28 @@ func TestOpenSQLiteReadsSQLite(t *testing.T) {
 
 	if _, err := c.Lookup(context.Background(), "Obst"); err != nil {
 		t.Errorf("Lookup: %v", err)
+	}
+}
+
+// Close must stop the background load of the spelling list and wait for it,
+// whatever point the load has reached. Run with -race.
+func TestCloseDuringLoad(t *testing.T) {
+	words := make([]*lexicon.Word, 20000)
+	for i := range words {
+		words[i] = &lexicon.Word{Lemma: fmt.Sprintf("Wort%05d", i)}
+	}
+
+	path := writeDict(t, words...)
+
+	for range 50 {
+		c, err := Open(path)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+
+		if err := c.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
 	}
 }
 

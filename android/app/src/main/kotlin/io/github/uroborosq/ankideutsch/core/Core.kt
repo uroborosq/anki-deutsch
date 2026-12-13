@@ -3,8 +3,36 @@ package io.github.uroborosq.ankideutsch.core
 /** A card as shown to and edited by the user. [tags] is space-separated. */
 data class Card(val front: String, val back: String, val tags: String)
 
-/** A proposed enrichment of one incomplete note. Skipped ones cannot be applied. */
-data class ScanItem(val lemma: String, val preview: String, val skipped: Boolean, val reason: String)
+/**
+ * One card a looked-up word can produce (der See / die See). [preselected]
+ * ones start ticked; [properName] marks a name rather than a common word.
+ */
+data class Variant(val card: Card, val preselected: Boolean, val properName: Boolean)
+
+/**
+ * A suggested spelling for a partly typed word, with a short translation.
+ * [lemma] and [gloss] are shown; [text] is what the word field becomes when
+ * the row is picked: the typed article or "sich", then the lemma ("der See").
+ */
+data class Completion(val lemma: String, val gloss: String, val text: String = lemma)
+
+/**
+ * A proposed enrichment of one incomplete note. Skipped ones cannot be applied.
+ * [ambiguous] (more than one choice) items wait for the user; [choice] is the index shown, and [front]
+ * and [preview] belong to it.
+ */
+data class ScanItem(
+    val lemma: String,
+    val front: String,
+    val preview: String,
+    val skipped: Boolean,
+    val reason: String,
+    val choiceCount: Int,
+    val choice: Int,
+) {
+    /** The user has more than one choice to pick from (a skipped item has none). */
+    val ambiguous: Boolean get() = !skipped && choiceCount > 1
+}
 
 data class ApplyOutcome(val updated: Int, val failed: Int)
 
@@ -12,7 +40,10 @@ data class ApplyOutcome(val updated: Int, val failed: Int)
 interface ScanSession {
     val items: List<ScanItem>
 
-    /** [selected] holds indices into [items]; skipped items are ignored. */
+    /** Switches item [index] to its next choice (wrapping) and returns the updated item. */
+    fun nextChoice(index: Int): ScanItem
+
+    /** [selected] holds indices into [items]; skipped items are ignored. Each writes its current choice. */
     fun apply(selected: Set<Int>): ApplyOutcome
 }
 
@@ -27,8 +58,11 @@ interface Core {
 
     fun decks(): List<String>
 
-    /** The card a word would produce, or null when the dictionary has no entry. */
-    fun preview(lemma: String): Card?
+    /** Every card the word would produce; empty when the dictionary has no entry. */
+    fun preview(lemma: String): List<Variant>
+
+    /** Suggestions for a partly typed word; empty when there are none or lookups are online. */
+    fun complete(text: String): List<Completion>
 
     /** Stores the card in [deck] and returns the new note id. */
     fun add(deck: String, card: Card): Long

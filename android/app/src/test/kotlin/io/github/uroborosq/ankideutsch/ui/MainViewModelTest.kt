@@ -5,9 +5,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import io.github.uroborosq.ankideutsch.core.ApplyOutcome
 import io.github.uroborosq.ankideutsch.core.Card
+import io.github.uroborosq.ankideutsch.core.Completion
 import io.github.uroborosq.ankideutsch.core.Core
 import io.github.uroborosq.ankideutsch.core.ScanItem
 import io.github.uroborosq.ankideutsch.core.ScanSession
+import io.github.uroborosq.ankideutsch.core.Variant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -21,26 +23,49 @@ import org.junit.Before
 import org.junit.Test
 import java.io.IOException
 
+private val obst = Card("das Obst", "фрукты", "german auto")
+private val derSee = Card("der See", "озеро", "german auto")
+private val dieSee = Card("die See", "море", "german auto")
+
 private class FakeCore : Core {
     override var offline = false
     var deckList = listOf("Default", "Deutsch")
     var decksError: Exception? = null
-    val dictionary = mutableMapOf("Obst" to Card("das Obst", "фрукты", "german auto"))
-    var previewError: Exception? = null
-    var addError: Exception? = null
-    var scanItems = listOf(
-        ScanItem("Haus", "Plural: die Häuser", skipped = false, reason = ""),
-        ScanItem("Xyz", "", skipped = true, reason = "not found"),
-        ScanItem("lernen", "Partizip II: gelernt", skipped = false, reason = ""),
+    val dictionary = mutableMapOf(
+        "Obst" to listOf(Variant(obst, preselected = true, properName = false)),
+        "See" to listOf(
+            Variant(derSee, preselected = true, properName = false),
+            Variant(dieSee, preselected = false, properName = false),
+        ),
     )
+    var previewError: Exception? = null
+    val completions = mutableMapOf<String, List<Completion>>()
+    var addError: Exception? = null
+
+    /** Per-front add failures, for batches where only some cards fail. */
+    val addErrors = mutableMapOf<String, Exception>()
+    var scanItems = listOf(
+        ScanItem("Haus", "das Haus", "Plural: die Häuser", skipped = false, reason = "", choiceCount = 1, choice = 0),
+        ScanItem("Xyz", "Xyz", "", skipped = true, reason = "not found", choiceCount = 0, choice = 0),
+        ScanItem("lernen", "lernen", "Partizip II: gelernt", skipped = false, reason = "", choiceCount = 1, choice = 0),
+    )
+
+    /** The (front, preview) of each choice of an ambiguous scan item, by lemma. */
+    val scanChoices = mutableMapOf<String, List<Pair<String, String>>>()
     var scanError: Exception? = null
     var applyOutcome = ApplyOutcome(updated = 2, failed = 0)
     var applyError: Exception? = null
 
+    /** Called at the start of each [complete] / [preview], to look at the screen while a request runs. */
+    var onComplete: (String) -> Unit = {}
+    var onPreview: (String) -> Unit = {}
+
     var decksCalls = 0
     val previewed = mutableListOf<String>()
+    val completed = mutableListOf<String>()
     val added = mutableListOf<Pair<String, Card>>()
     val scanned = mutableListOf<String>()
+    val nextChoices = mutableListOf<Int>()
     val applied = mutableListOf<Set<Int>>()
     var closed = 0
 
@@ -54,14 +79,22 @@ private class FakeCore : Core {
         return deckList
     }
 
-    override fun preview(lemma: String): Card? {
+    override fun preview(lemma: String): List<Variant> {
+        onPreview(lemma)
         previewed += lemma
         previewError?.let { throw it }
-        return dictionary[lemma]
+        return dictionary[lemma].orEmpty()
+    }
+
+    override fun complete(text: String): List<Completion> {
+        onComplete(text)
+        completed += text
+        return completions[text].orEmpty()
     }
 
     override fun add(deck: String, card: Card): Long {
         addError?.let { throw it }
+        addErrors[card.front]?.let { throw it }
         added += deck to card
         return 1700000000000L + added.size
     }
@@ -70,7 +103,15 @@ private class FakeCore : Core {
         scanned += deck
         scanError?.let { throw it }
         return object : ScanSession {
-            override val items = scanItems
+            override val items = scanItems.toMutableList()
+
+            override fun nextChoice(index: Int): ScanItem {
+                nextChoices += index
+                val item = items[index]
+                val choice = (item.choice + 1) % item.choiceCount
+                val (front, preview) = scanChoices.getValue(item.lemma)[choice]
+                return item.copy(front = front, preview = preview, choice = choice).also { items[index] = it }
+            }
 
             override fun apply(selected: Set<Int>): ApplyOutcome {
                 applied += selected
@@ -127,7 +168,7 @@ class MainViewModelTest {
         start()
         vm.selectDeck("Deutsch")
         vm.chooseAdd()
-        if (word.isNotEmpty()) vm.setWord(word)
+        if (word.isNotEmpty()) vm.onWordChange(word)
     }
 
     private fun startAtPreview() {
@@ -264,7 +305,7 @@ class MainViewModelTest {
     @Test
     fun `lookup of a blank word does nothing`() {
         startAtInput()
-        vm.setWord("   ")
+        vm.onWordChange("   ")
 
         vm.lookup()
         idle()
@@ -310,12 +351,12 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `setWord clears the notice`() {
+    fun `onWordChange clears the notice`() {
         startAtInput("Obts")
         vm.lookup()
         idle()
 
-        vm.setWord("Obst")
+        vm.onWordChange("Obst")
 
         assertEquals(Screen.Input("Deutsch", "Obst"), screen)
     }
@@ -462,6 +503,211 @@ class MainViewModelTest {
         assertEquals(Screen.Input("Deutsch", "Obst", busy = true), screen)
     }
 
+    // --- completions ---
+
+    @Test
+    fun `completions appear for the typed word`() {
+        startAtInput()
+        val manch = listOf(Completion("manchmal", "иногда"), Completion("manch", "некоторый"))
+        core.completions["manch"] = manch
+
+        vm.onWordChange("manch")
+        idle()
+
+        assertEquals(listOf("manch"), core.completed)
+        assertEquals(Screen.Input("Deutsch", "manch", completions = manch), screen)
+    }
+
+    @Test
+    fun `stale completions are ignored`() {
+        startAtInput()
+        core.completions["Obst"] = listOf(Completion("Obst", "фрукты"))
+        core.completions["manc"] = listOf(Completion("manchmal", "иногда"))
+        core.completions["manch"] = listOf(Completion("manch", "некоторый"))
+
+        // A reply that arrives while a lookup runs is dropped.
+        var duringLookup: Screen? = null
+        core.onPreview = { duringLookup = screen }
+        vm.onWordChange("Obst")
+        vm.lookup()
+        idle()
+        assertEquals(Screen.Input("Deutsch", "Obst", busy = true), duringLookup)
+
+        // The reply for "manc" arrives after the word became "manch": dropped.
+        vm.back()
+        var whenManchAsked: Screen? = null
+        core.onComplete = { if (it == "manch") whenManchAsked = screen }
+        vm.onWordChange("manc")
+        vm.onWordChange("manch")
+        idle()
+
+        assertEquals(Screen.Input("Deutsch", "manch"), whenManchAsked)
+        assertEquals(Screen.Input("Deutsch", "manch", completions = listOf(Completion("manch", "некоторый"))), screen)
+    }
+
+    @Test
+    fun `picking a completion looks the word up`() {
+        startAtInput("Obs")
+        core.completions["Obs"] = listOf(Completion("Obst", "фрукты"))
+        idle()
+
+        vm.onCompletionPick(Completion("Obst", "фрукты"))
+        idle()
+
+        assertEquals(listOf("Obst"), core.previewed)
+        assertEquals(Screen.Preview("Deutsch", "Obst", obst), screen)
+    }
+
+    @Test
+    fun `picking a completion keeps the typed article`() {
+        startAtInput("der Se")
+        val see = Completion("See", "озеро; море", text = "der See")
+        core.completions["der Se"] = listOf(see)
+        core.dictionary["der See"] = listOf(Variant(derSee, preselected = true, properName = false))
+        idle()
+
+        vm.onCompletionPick(see)
+        idle()
+
+        assertEquals(listOf("der See"), core.previewed)
+        assertEquals(Screen.Preview("Deutsch", "der See", derSee), screen)
+    }
+
+    @Test
+    fun `back from the preview asks for completions again`() {
+        startAtPreview()
+        val obstRow = listOf(Completion("Obst", "фрукты"))
+        core.completions["Obst"] = obstRow
+        core.completed.clear()
+
+        assertTrue(vm.back())
+        idle()
+
+        assertEquals(listOf("Obst"), core.completed)
+        assertEquals(Screen.Input("Deutsch", "Obst", completions = obstRow), screen)
+    }
+
+    @Test
+    fun `back from the variants asks for completions again`() {
+        startAtInput("See")
+        vm.lookup()
+        idle()
+        assertTrue(screen is Screen.Variants)
+        val seeRow = listOf(Completion("See", "озеро; море"))
+        core.completions["See"] = seeRow
+        core.completed.clear()
+
+        assertTrue(vm.back())
+        idle()
+
+        assertEquals(listOf("See"), core.completed)
+        assertEquals(Screen.Input("Deutsch", "See", completions = seeRow), screen)
+    }
+
+    // --- variants ---
+
+    private fun startAtVariants() {
+        startAtInput("See")
+        vm.lookup()
+        idle()
+    }
+
+    @Test
+    fun `single variant opens the preview`() {
+        startAtInput("Obst")
+
+        vm.lookup()
+        idle()
+
+        assertEquals(Screen.Preview("Deutsch", "Obst", obst), screen)
+    }
+
+    @Test
+    fun `several variants open the variants screen with preselection`() {
+        startAtVariants()
+
+        assertEquals(Screen.Variants("Deutsch", "See", core.dictionary.getValue("See"), selected = setOf(0)), screen)
+    }
+
+    @Test
+    fun `toggling a variant changes the selection`() {
+        startAtVariants()
+
+        vm.toggle(1)
+        assertEquals(setOf(0, 1), (screen as Screen.Variants).selected)
+        vm.toggle(0)
+        assertEquals(setOf(1), (screen as Screen.Variants).selected)
+        vm.toggle(5)
+        vm.toggle(-1)
+        assertEquals(setOf(1), (screen as Screen.Variants).selected)
+    }
+
+    @Test
+    fun `adding variants adds each selected card`() {
+        startAtVariants()
+        vm.toggle(1)
+
+        vm.add()
+        assertTrue((screen as Screen.Variants).busy)
+        idle()
+
+        assertEquals(listOf("der See", "die See"), core.added.map { it.second.front })
+        assertEquals(listOf("Deutsch", "Deutsch"), core.added.map { it.first })
+        assertEquals(Screen.Input("Deutsch", notice = Notice("Added 2 of 2", isError = false)), screen)
+    }
+
+    @Test
+    fun `adding variants reports a partial failure`() {
+        startAtVariants()
+        vm.toggle(1)
+        core.addErrors["die See"] = Exception("\"die See\" is already in AnkiDroid")
+
+        vm.add()
+        idle()
+
+        assertEquals(listOf("Deutsch" to derSee), core.added)
+        assertEquals(
+            Screen.Input(
+                "Deutsch",
+                "See",
+                Notice("Added 1 of 2 — die See: \"die See\" is already in AnkiDroid", isError = true),
+            ),
+            screen,
+        )
+    }
+
+    @Test
+    fun `add does nothing when no variant is selected`() {
+        startAtVariants()
+        vm.toggle(0)
+
+        vm.add()
+        idle()
+
+        assertTrue(core.added.isEmpty())
+        assertEquals(Screen.Variants("Deutsch", "See", core.dictionary.getValue("See"), selected = emptySet()), screen)
+    }
+
+    @Test
+    fun `editing a variant returns to the variants screen`() {
+        startAtVariants()
+
+        vm.editVariant(1)
+        assertEquals(Screen.Editor("Deutsch", "See", dieSee, manual = false, variantIndex = 1), screen)
+        vm.save("die See", "море, морская стихия")
+
+        val edited = listOf(
+            Variant(derSee, preselected = true, properName = false),
+            Variant(dieSee.copy(back = "море, морская стихия"), preselected = false, properName = false),
+        )
+        assertEquals(Screen.Variants("Deutsch", "See", edited, selected = setOf(0)), screen)
+
+        // Cancel returns to the list unchanged.
+        vm.editVariant(0)
+        assertTrue(vm.back())
+        assertEquals(Screen.Variants("Deutsch", "See", edited, selected = setOf(0)), screen)
+    }
+
     // --- scan ---
 
     @Test
@@ -590,6 +836,51 @@ class MainViewModelTest {
         idle()
         assertTrue(vm.back())
         assertEquals(Screen.Mode("Deutsch"), screen)
+    }
+
+    private val see = ScanItem(
+        "See", "der See", "Plural: die Seen", skipped = false, reason = "", choiceCount = 2, choice = 0,
+    )
+
+    @Test
+    fun `ambiguous scan items start unselected`() {
+        core.scanItems += see
+
+        startAtScanList()
+
+        assertEquals(Screen.ScanList("Deutsch", core.scanItems, selected = setOf(0, 2)), screen)
+    }
+
+    @Test
+    fun `next choice replaces the scan item`() {
+        core.scanItems += see
+        core.scanChoices["See"] = listOf("der See" to "Plural: die Seen", "die See" to "Plural: die Seen")
+        startAtScanList()
+
+        vm.onNextChoice(3)
+        idle()
+        assertEquals(see.copy(front = "die See", choice = 1), (screen as Screen.ScanList).items[3])
+        vm.onNextChoice(3)
+        idle()
+        assertEquals(see, (screen as Screen.ScanList).items[3])
+
+        // Items without a second choice have nothing to switch to.
+        vm.onNextChoice(0)
+        vm.onNextChoice(1)
+        idle()
+        assertEquals(listOf(3, 3), core.nextChoices)
+        assertEquals(setOf(0, 2), (screen as Screen.ScanList).selected)
+    }
+
+    @Test
+    fun `unchecked ambiguous items count as skipped`() {
+        core.scanItems += see
+        startAtScanList()
+
+        vm.apply()
+        idle()
+
+        assertEquals(Screen.ScanDone("Deutsch", updated = 2, failed = 0, skipped = 2), screen)
     }
 
     // --- releasing cores ---

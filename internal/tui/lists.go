@@ -73,6 +73,8 @@ func (m *Model) scroll(delta int) (tea.Model, tea.Cmd) {
 		moveListCursor(&m.modeList, delta)
 	case stateScanList:
 		m.moveScanCursor(delta)
+	case stateAddVariants:
+		m.moveVariantCursor(delta)
 	default:
 	}
 

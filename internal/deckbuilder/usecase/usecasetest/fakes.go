@@ -15,11 +15,21 @@ import (
 
 // FakeDictionary is a programmable usecase.Dictionary.
 type FakeDictionary struct {
-	LookupFunc func(ctx context.Context, lemma string) (*lexicon.Word, error)
+	LookupFunc func(ctx context.Context, lemma string) ([]lexicon.Word, error)
 }
 
-func (f FakeDictionary) Lookup(ctx context.Context, lemma string) (*lexicon.Word, error) {
+func (f FakeDictionary) Lookup(ctx context.Context, lemma string) ([]lexicon.Word, error) {
 	return f.LookupFunc(ctx, lemma)
+}
+
+// FakeCompleter is a FakeDictionary that also implements usecase.Completer.
+type FakeCompleter struct {
+	FakeDictionary
+	CompleteFunc func(ctx context.Context, text string, limit int) ([]lexicon.Match, error)
+}
+
+func (f FakeCompleter) Complete(ctx context.Context, text string, limit int) ([]lexicon.Match, error) {
+	return f.CompleteFunc(ctx, text, limit)
 }
 
 // FakeCards is a programmable usecase.Cards.
@@ -48,15 +58,15 @@ func (f FakeCards) Update(ctx context.Context, id uint64, fields map[string]stri
 
 // FakeService is a programmable usecase.Service for driving the TUI in tests.
 type FakeService struct {
-	PreviewWordFunc func(ctx context.Context, lemma string) (flashcard.Note, error)
+	PreviewWordFunc func(ctx context.Context, lemma string) ([]deckbuilder.Variant, error)
 	AddNoteFunc     func(ctx context.Context, deck flashcard.DeckName, note flashcard.Note) (uint64, error)
-	AddWordFunc     func(ctx context.Context, deck flashcard.DeckName, lemma string) (uint64, error)
+	CompleteFunc    func(ctx context.Context, text string) ([]deckbuilder.Completion, error)
 	ScanDeckFunc    func(ctx context.Context, deck flashcard.DeckName) ([]deckbuilder.Suggestion, error)
 	ApplyFunc       func(ctx context.Context, suggestions []deckbuilder.Suggestion) (int, int, error)
 	DecksFunc       func(ctx context.Context) ([]flashcard.DeckName, error)
 }
 
-func (f FakeService) PreviewWord(ctx context.Context, lemma string) (flashcard.Note, error) {
+func (f FakeService) PreviewWord(ctx context.Context, lemma string) ([]deckbuilder.Variant, error) {
 	return f.PreviewWordFunc(ctx, lemma)
 }
 
@@ -64,8 +74,8 @@ func (f FakeService) AddNote(ctx context.Context, deck flashcard.DeckName, note 
 	return f.AddNoteFunc(ctx, deck, note)
 }
 
-func (f FakeService) AddWord(ctx context.Context, deck flashcard.DeckName, lemma string) (uint64, error) {
-	return f.AddWordFunc(ctx, deck, lemma)
+func (f FakeService) Complete(ctx context.Context, text string) ([]deckbuilder.Completion, error) {
+	return f.CompleteFunc(ctx, text)
 }
 
 func (f FakeService) ScanDeck(ctx context.Context, deck flashcard.DeckName) ([]deckbuilder.Suggestion, error) {

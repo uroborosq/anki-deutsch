@@ -1,7 +1,9 @@
 // Command wikt-import trims a raw kaikki.org German Wiktionary (dewiktionary)
-// JSONL dump into the compact form the offline lexicon Client reads: one
-// lexicon.Word per German lemma, with the heavy inflection tables, examples
-// and sounds dropped. Run it once after downloading the dump.
+// JSONL dump into the compact dictionary the offline lexicon Client reads: one
+// lexicon.Word per German lemma entry (homographs such as der See and die See
+// are separate entries; inflected "form-of" pages are dropped), with the heavy
+// inflection tables, examples and sounds left out. Run it once after
+// downloading the dump.
 //
 // Usage:
 //
@@ -10,10 +12,12 @@
 //	wikt-import -compact -in de-compact.jsonl -out de-compact.sqlite
 //
 // The input may be plain .jsonl or .jsonl.gz / .jsonl.bz2 (detected by suffix).
-// The output format follows the -out suffix: .sqlite or .db gives an SQLite
-// dictionary (queried on demand — what the Android app uses), anything else
-// JSONL (loaded into memory). With -compact the input is an already trimmed
-// JSONL dump rather than a raw kaikki one, to convert between the formats.
+// Bytes after the end of a gzip stream are ignored with a warning, as gzip(1)
+// does.
+// The output format follows the -out suffix: .sqlite or .db gives the SQLite
+// dictionary the client reads, anything else an intermediate JSONL dump. With
+// -compact the input is such a JSONL dump rather than a raw kaikki one, to
+// convert it to SQLite.
 package main
 
 import (
@@ -21,6 +25,7 @@ import (
 	"compress/bzip2"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -66,7 +71,7 @@ func run(inPath, outPath string, compact bool) (err error) {
 		}
 		defer func() { _ = gz.Close() }()
 
-		r = gz
+		r = gzipStream{gz}
 	case strings.HasSuffix(inPath, ".bz2"):
 		r = bzip2.NewReader(r)
 	}
@@ -95,25 +100,22 @@ func run(inPath, outPath string, compact bool) (err error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 1<<16), 1<<24) // some verb entries are hundreds of KB
 
-	seen := map[string]bool{}
-
 	var read, kept int
 	for sc.Scan() {
 		read++
 
 		w, ok := parse(sc.Bytes())
-		if !ok || seen[w.Lemma] {
+		if !ok {
 			continue
 		}
 
-		seen[w.Lemma] = true
 		if err := out.Add(w); err != nil {
 			return err
 		}
 
 		kept++
 		if read%200000 == 0 {
-			fmt.Fprintf(os.Stderr, "\r%d read, %d lemmas kept", read, kept)
+			fmt.Fprintf(os.Stderr, "\r%d read, %d entries kept", read, kept)
 		}
 	}
 
@@ -121,9 +123,27 @@ func run(inPath, outPath string, compact bool) (err error) {
 		return fmt.Errorf("read %s: %w", inPath, err)
 	}
 
-	fmt.Fprintf(os.Stderr, "\rdone: %d read, %d lemmas written to %s\n", read, kept, outPath)
+	fmt.Fprintf(os.Stderr, "\rdone: %d read, %d entries written to %s\n", read, kept, outPath)
 
 	return nil
+}
+
+// gzipStream reads a gzip file the way gzip(1) does: bytes after the last
+// member that are not another member are ignored with a warning instead of
+// failing the import. kaikki has served dumps with such a tail.
+type gzipStream struct{ gz *gzip.Reader }
+
+func (s gzipStream) Read(p []byte) (int, error) {
+	n, err := s.gz.Read(p)
+	// NewReader has already accepted the first header, so a bad one here
+	// belongs to whatever follows a complete member.
+	if errors.Is(err, gzip.ErrHeader) {
+		fmt.Fprintln(os.Stderr, "\nwikt-import: ignoring trailing bytes after the gzip stream")
+
+		return n, io.EOF
+	}
+
+	return n, err
 }
 
 // parseCompact reads one line of a compact JSONL dump.

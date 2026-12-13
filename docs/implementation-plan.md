@@ -22,20 +22,21 @@ DDD-разделение на ограниченные поддомены. **К�
 
 ```
 cmd/anki/                 # composition root: флаги, сборка зависимостей, запуск
-cmd/wikt-import/          # разовый импорт: сырой дамп kaikki -> компактный JSONL или SQLite
+cmd/wikt-import/          # разовый импорт: сырой дамп kaikki -> компактный SQLite (или промежуточный JSONL)
 packaging/arch/           # PKGBUILD: пакет для Arch (бинарь + офлайн-словарь)
 internal/
   lexicon/                # ПОДДОМЕН — корень: только МОДЕЛЬ
     word.go               #   Word, PartOfSpeech, Gender, грам. value objects
     wiktionary/           #   подпакет-адаптер: live German Wiktionary API -> lexicon.Word
-    wiktextract/          #   подпакет-адаптер: офлайн-дамп kaikki (dewiktionary) -> lexicon.Word
+    wiktextract/          #   подпакет-адаптер: офлайн-словарь SQLite из дампа kaikki (dewiktionary) -> lexicon.Word, подсказки при вводе
   flashcard/              # ПОДДОМЕН — корень: только МОДЕЛЬ
     note.go               #   Note, Field, Deck, DeckName + инвариант полноты
     anki/                 #   подпакет-адаптер: хранение карточек через pkg/ankiconnect
     ankidroid/            #   подпакет-адаптер: хранение карточек в AnkiDroid через Kotlin-мост
   deckbuilder/             # ЯДРО — корень: только МОДЕЛЬ
-    suggestion.go         #   Suggestion
-    usecase/              #   слой юзкейсов: AddWord, ScanDeck, Apply, Decks + порты
+    suggestion.go         #   Suggestion, Choice
+    variant.go            #   Variant, Completion
+    usecase/              #   слой юзкейсов: PreviewWord, Complete, ScanDeck, Apply, Decks + порты
   tui/                    # слой интерфейса: Bubble Tea (зависит только от deckbuilder/usecase)
 pkg/ankiconnect/          # переиспользуемый низкоуровневый HTTP-клиент AnkiConnect
 mobile/                   # Android: composition root + фасад для gomobile bind (§7)
@@ -62,6 +63,10 @@ android/                  # Android-приложение: Kotlin/Compose, Gradle
   - Verb: `PartizipII string`, `Auxiliary string` (haben/sein), `Präteritum string`,
     `Reflexive bool`
   - Adjective: `Comparative string`, `Superlative string`
+  - `ProperName bool` — запись kaikki с частью речи `name` (фамилия, топоним);
+    часть речи у такой записи `Unknown`.
+- `Match{ Lemma string, Words []Word }` — написание, предложенное при вводе, со
+  всеми записями с этим написанием (порядок словаря).
 
 Адаптер — подпакет (`wiktionary/`), возвращает `lexicon.Word`:
 
@@ -93,39 +98,67 @@ android/                  # Android-приложение: Kotlin/Compose, Gradle
   - определения — глоссы `senses[].glosses` (без form-of-значений), русский —
     `translations[]` с `lang_code:"ru"`. И то и другое ограничено (3 значения,
     6 переводов), чтобы карточка не разрасталась.
-- Компактный дамп бывает двух форматов, `Open(path)` различает их по заголовку файла
-  (`SQLite format 3\0`):
-  - **JSONL** — json от `lexicon.Word`, по одной лемме на строку; грузится в память
-    целиком (`map[lemma]Word`). Формат по умолчанию для десктопа.
-  - **SQLite** — таблица `words(id, lemma UNIQUE, folded, data)` + индекс
-    `(folded, id)`, `PRAGMA user_version = 1`; `data` — тот же json, `folded` —
-    `strings.ToLower(lemma)`, посчитанный в Go (`lower()` в SQLite сворачивает только
-    ASCII и потеряет Ä/Ö/Ü). Файл читается через fs.FS-VFS драйвера
-    (`modernc.org/sqlite/vfs` поверх `os.DirFS`), а не через штатный Unix-слой SQLite:
-    тот делает сырые системные вызовы Linux (`lstat` и др.), которые seccomp-фильтр
-    Android запрещает, и процесс убивается `SIGSYS` при открытии словаря (наблюдалось
-    на x86_64). Через VFS весь доступ к файлу идёт через пакет `os`. Заодно это строго
-    read-only: ни блокировок, ни журналов рядом. Запросы идут по требованию, в память
-    ничего не грузится — это
-    формат для Android (§7), где in-memory вариант стоит ~74 МБ кучи. Файл с другим
-    `user_version` отклоняется с понятной ошибкой. Драйвер — `modernc.org/sqlite`
-    (чистый Go: без cgo на десктопе/Windows, кросс-компилируется под Android).
-- `OpenSQLite(path)` — то же, но отказывает всему, кроме SQLite (для телефона, где
-  in-memory JSONL неприемлем).
-- `Lookup` в обоих форматах: точное совпадение, затем фолбэк по lower-case (леммы на
-  карточках бывают не в том регистре); при нескольких кандидатах выигрывает первая
-  запись дампа. Возвращает `lexicon.ErrNotFound`, когда слова нет. `Close()`
-  закрывает SQLite (для JSONL — no-op).
+- Словарь — **только SQLite**, версия схемы (`PRAGMA user_version`) **2**: таблица
+  `words(id, lemma, folded, rank, data)` — одна строка на запись дампа (`lemma` не
+  уникален, омографы лежат отдельными строками) — и индекс `words_folded (folded,
+  id)`. `data` — json от `lexicon.Word`; `folded` — `strings.ToLower(lemma)`,
+  посчитанный в Go (`lower()` в SQLite сворачивает только ASCII и потеряет Ä/Ö/Ü);
+  `rank` — полезность записи для подсказок, считается при импорте: 0 — обычное
+  слово с русским переводом, 1 — обычное без перевода, 2 — имя собственное.
+  Файл читается через fs.FS-VFS драйвера (`modernc.org/sqlite/vfs` поверх
+  `os.DirFS`), а не через штатный Unix-слой SQLite: тот делает сырые системные вызовы
+  Linux (`lstat` и др.), которые seccomp-фильтр Android запрещает, и процесс
+  убивается `SIGSYS` при открытии словаря (наблюдалось на x86_64). Через VFS весь
+  доступ к файлу идёт через пакет `os`. Заодно это строго read-only: ни блокировок,
+  ни журналов рядом. Поскольку read-only VFS не умеет создавать временные файлы,
+  соединение на чтение выставляет `temp_store(memory)`. Запросы идут по
+  требованию; в память целиком словарь не грузится (на Android in-memory вариант
+  стоил бы ~74 МБ кучи). Драйвер — `modernc.org/sqlite` (чистый Go: без cgo на
+  десктопе/Windows, кросс-компилируется под Android).
+- `Open(path)` (и `OpenSQLite`, синоним) отказывает всему, кроме SQLite: файл без
+  заголовка `SQLite format 3\0` (например, старый JSONL) — ошибка «<файл> is not an
+  SQLite dictionary — rebuild it with: task dict» (конвертировать старый JSONL
+  нельзя: в нём одна запись на лемму, омографы потеряны); другой `user_version`
+  (в т. ч. схема 1) — ошибка «пересоберите словарь».
+- `Client.Len()` — число записей (строк), а не лемм.
+- `Lookup(ctx, text)` возвращает **все** записи, у которых `folded` совпадает с
+  `strings.ToLower(text)`, в порядке дампа (`ORDER BY id`); пусто — `lexicon.ErrNotFound`.
+  Ранжирование кандидатов — забота `deckbuilder/usecase`, не адаптера.
+- `Complete(ctx, text, limit) ([]lexicon.Match, error)` — подсказки (`complete.go`):
+  меньше 2 рун — пусто. Группы: точное совпадение; продолжения (диапазон по индексу
+  `words_folded`); близкие на расстоянии Левенштейна 1 (только при вводе от 4 рун) и
+  2 (от 6 рун). Порядок вывода: точное, продолжения, близкие-1, близкие-2. Из
+  `limit` строк близкие получают квоту 2 (больше — только если продолжения оставляют
+  места; продолжения занимают то, что не заняли близкие). Внутри группы — по `rank`,
+  затем по длине, затем по алфавиту; среди близких раньше слова с той же первой
+  буквой. Одна строка на написание, `Words` — все его записи.
+  Список написаний для близких (≈199 тыс. строк, ~13 МБ кучи) читается **в фоне** при
+  `Open`; пока он не загружен, подсказки — точное совпадение и продолжения. Ошибка
+  загрузки логируется предупреждением и возвращается из `Client.Close`; подсказки
+  остаются без близких. `Close` во время загрузки отменяет её.
 - `cmd/wikt-import -in raw.jsonl -out <файл>` — разово стримит сырой дамп
-  (поддержка `.gz`/`.bz2`), прогоняет `ParseEntry` и пишет компактный дамп (по одной
-  лемме). Формат — по суффиксу `-out`: `.sqlite`/`.db` → SQLite
-  (`wiktextract.CreateSQLite` → `Add` → `Close`, одна транзакция), иначе JSONL. Флаг
-  `-compact` — вход уже компактный JSONL, а не сырой дамп: конвертация
-  `de-compact.jsonl` → `de-compact.sqlite` без скачивания 3 ГБ. При ошибке
-  недописанный выходной файл удаляется.
+  (поддержка `.gz`/`.bz2`; хвост после конца gzip-потока игнорируется с
+  предупреждением, как в `gzip(1)` — kaikki отдавал дампы с таким хвостом), прогоняет
+  `ParseEntry` и пишет **каждую** подходящую запись (без схлопывания по лемме).
+  Формат — по суффиксу `-out`: `.sqlite`/`.db` → SQLite (`wiktextract.CreateSQLite` →
+  `Add` → `Close`, одна транзакция; `rank` считается здесь), иначе промежуточный
+  JSONL, который клиент не читает. Флаг `-compact` — вход уже компактный JSONL, а не
+  сырой дамп: конвертация в SQLite без скачивания 3 ГБ. Годится только для JSONL,
+  записанного этой версией `wikt-import`: в JSONL от прежней версии одна запись на
+  лемму (без омографов и `ProperName`), его нужно пересобрать из дампа (`task dict`).
+  При ошибке недописанный выходной файл удаляется.
+- `task dict` — весь путь для десктопа одной командой: качает gzip-дамп kaikki
+  (~300 МБ, `curl -C -` докачивает оборванную загрузку) в `data/`, прогоняет
+  `cmd/wikt-import` в `data/de-compact.sqlite` (≈204 тыс. записей, ~75 МБ; в gzip
+  ~16 МБ) и удаляет сырой дамп.
+- `real_test.go` — `TestRealDictionary`, пропускается без `ANKI_DICT`: на настоящем
+  словаре проверяет омографы (`See`, `schmuck`, `essen`, `Manche`), подсказки
+  (`manche` → `manch`; `manch` начинается с `manch`, содержит `manchmal`, и перед
+  ним нет имён собственных) и среднее время `Complete` на 6-рунных вводах (< 50 мс).
+  Запуск: `ANKI_DICT=data/de-compact.sqlite go test ./internal/lexicon/wiktextract/ -run TestRealDictionary -v`.
 
-Выбор источника — флаг `cmd/anki -dict <дамп>` (JSONL или SQLite); по умолчанию указывает
-на `data/de-compact.jsonl`, при отсутствии файла — фолбэк на live API.
+Выбор источника — флаг `cmd/anki -dict <словарь>` (SQLite); по умолчанию указывает
+на `data/de-compact.sqlite`, при отсутствии файла — фолбэк на live API.
 
 (Порт `Dictionary`, который реализует адаптер, объявлен в `deckbuilder/usecase` — см. §4.)
 
@@ -180,13 +213,28 @@ android/                  # Android-приложение: Kotlin/Compose, Gradle
 
 Модель — корень пакета (`suggestion.go`):
 
-- `Suggestion{ NoteID uint64, Lemma string, Fields map[string]string, Skipped bool, Reason string }`.
+- `Suggestion{ NoteID, Lemma, Front, Fields, Preview, Skipped, Reason, Choices []Choice,
+  Chosen int }` — предложение сканирования; `Choices` — варианты заполнения
+  (`Choice{ Front, Fields, Preview }`), `Chosen` — активный, а `Front`/`Fields`/`Preview`
+  его отражают. `Ambiguous()` — вариантов больше одного; `Choose(i)` возвращает
+  копию с активным вариантом i (по модулю).
+- `Variant{ Note flashcard.Note, Preselected bool, ProperName bool }` — одна карточка,
+  которую может дать написание; `Completion{ Lemma, Gloss, Text string }` —
+  подсказка: `Lemma` и `Gloss` показываются, `Text` — чем становится поле ввода при
+  выборе строки (набранные перед словом артикль и `sich` как были набраны, затем
+  лемма: `der Se` + `See` → `der See`; без них — просто лемма).
 
 Слой юзкейсов — подпакет (`deckbuilder/usecase`):
 
 Outbound-порты (объявлены здесь, у потребителя; реализуются адаптерами структурно):
 
-- `Dictionary { Lookup(ctx, lemma string) (*lexicon.Word, error) }`
+- `Dictionary { Lookup(ctx, lemma string) ([]lexicon.Word, error) }` — все записи с
+  данным написанием без учёта регистра; пусто — `lexicon.ErrNotFound`. Сервис на
+  это не полагается: пустой срез без ошибки он тоже считает `lexicon.ErrNotFound`
+  (`service.lookup`).
+- `Completer { Complete(ctx, text string, limit int) ([]lexicon.Match, error) }` —
+  **необязательная** способность словаря: реализует только `wiktextract.Client`;
+  `lexicon/wiktionary` — нет, тогда подсказок нет (пустой список без ошибки).
 - `Cards` интерфейс:
   - `Add(ctx, deck flashcard.DeckName, note flashcard.Note) (id uint64, err error)`
   - `Decks(ctx) ([]flashcard.DeckName, error)`
@@ -196,12 +244,18 @@ Outbound-порты (объявлены здесь, у потребителя; �
 Inbound-порт (от него зависит TUI, чтобы не тянуть конкретный `service`):
 
 - `Service` интерфейс; реализует приватный `service` (`var _ Service = (*service)(nil)`):
-  - `PreviewWord(ctx, lemma) (flashcard.Note, error)` — lookup + трансляция, **без
-    записи в Anki**: TUI показывает карточку и просит подтверждение.
+  - `PreviewWord(ctx, lemma) ([]deckbuilder.Variant, error)` — lookup + сужение +
+    трансляция, **без записи в Anki**: UI показывает карточку (или список
+    вариантов) и просит подтверждение.
   - `AddNote(ctx, deck, note) (uint64, error)` — запись уже подтверждённой карточки.
-  - `AddWord(ctx, deck, lemma) (uint64, error)` — `PreviewWord` + `AddNote` одним
-    шагом (для неинтерактивных вызовов).
+  - `Complete(ctx, text) ([]deckbuilder.Completion, error)` — подсказки при вводе: тот
+    же `parseFront`, что и для поиска, затем `Completer.Complete` (до 6 строк);
+    `Text` каждой строки — ведущие артикль/`sich` из `text` (`leadingHints`) + лемма;
+    без `Completer` — пусто.
   - `ScanDeck`, `Apply`, `Decks`.
+
+(`AddWord` — предпросмотр и добавление одним шагом — не нужен продукту и
+отсутствует.)
 
 Трансляция `lexicon.Word → flashcard.Note` (anti-corruption между поддоменами):
 
@@ -215,6 +269,27 @@ Inbound-порт (от него зависит TUI, чтобы не тянуть
 - Adjective → формы: степени сравнения.
 - Other → только перевод + определения.
 - Теги `["german", "auto"]`.
+
+Кандидаты (`candidates.go`, всё в use-case, не в адаптере и не в UI):
+
+- `parseFront` возвращает lemma (как `extractLemma`) и подсказки Front: артикль и
+  `sich`. Регистр подсказкой не является: фильтр сканирования сравнивает написание
+  целиком.
+- `rank` — порядок: обычные слова раньше имён собственных, точное совпадение
+  регистра раньше неточного, далее порядок словаря.
+- `narrow` — общая функция сужения для добавления и сканирования: убрать имена, если
+  есть обычные слова; артикль (`der` → мужской, `die` → женский, `das` → средний,
+  `ein` → мужской или средний, `eine` → женский; только среди существительных);
+  `sich` → глаголы; для сканирования — ещё точное совпадение написания
+  (`w.Lemma == lemma`, с учётом регистра).
+  Каждый фильтр применяется, только если остаётся хотя бы один кандидат. При
+  добавлении регистр не сужает, а только упорядочивает.
+- `variants` — каждый кандидат в `Variant`; кандидаты с одинаковым Front сливаются
+  в одну карточку (блоки значений нумеруются по порядку, каждый со своими формами),
+  полностью одинаковые Front и Back схлопываются. `Preselected` — все обычные слова;
+  имена — только если обычных нет.
+- `gloss` — короткий перевод для подсказки: русские переводы записи, а без них первое
+  немецкое определение; у омографов объединяются через «; ».
 
 `extractLemma(front) → lemma` нормализует шумный Front реальной колоды перед
 поиском: убирает HTML (`<br>`, `&nbsp;`), берёт только первую альтернативу из
@@ -230,18 +305,27 @@ eine`) и `sich` (в любой позиции — `sich freuen`, `entspannen si
 
 - `PreviewWord(ctx, lemma)` → извлечь lemma (`extractLemma`, как в ScanDeck,
   т.к. страницы Wiktionary озаглавлены по голой лемме) → `Dictionary.Lookup` →
-  трансляция (артикль восстанавливается по роду) → вернуть `flashcard.Note`
-  **без записи**.
+  `narrow` → `rank` → `variants` (артикль восстанавливается по роду) → вернуть
+  `[]Variant` **без записи**. Не найдено (в т. ч. пустой ответ `Lookup`) —
+  `lexicon.ErrNotFound`.
+- `Complete(ctx, text)` → `parseFront` → `Completer.Complete(…, 6)` → `[]Completion`
+  с `gloss` и `Text` (набранные артикль/`sich` + лемма); текст короче 2 рун или
+  словарь без `Completer` — пусто.
 - `AddNote(ctx, deck, note)` → `Cards.Add`.
-- `AddWord(ctx, deck, lemma)` → `PreviewWord` + `AddNote` одним шагом.
 - `ScanDeck(ctx, deck) ([]Suggestion, error)`:
   1. `Cards.FindIncomplete(deck)`.
-  2. Из Front извлечь lemma (`extractLemma`), `Dictionary.Lookup`.
-  3. Собрать недостающие поля через ту же трансляцию →
-     `Suggestion{ NoteID, Lemma, Fields }`.
-  4. Не найдено / неоднозначно → `Suggestion{ Skipped: true, Reason }`.
+  2. Из Front извлечь lemma и подсказки (`extractLemma`), `Dictionary.Lookup`.
+  3. `narrow` (со сканирующим фильтром точного написания), слияние одинаковых Front, затем
+     недостающие поля каждого варианта через ту же трансляцию →
+     `Suggestion{ NoteID, Lemma, Choices, Chosen: 0 }`. Сканирование пишет **только
+     Back**, Front не трогает, новых карточек не создаёт.
+  4. Не найдено (в т. ч. пустой ответ `Lookup`) → `Suggestion{ Skipped: true,
+     Reason: "not found" }`.
 - `Apply(ctx, sel []Suggestion) (updated, skipped int, err error)` →
-  `Cards.Update` по выбранным.
+  `Cards.Update` по выбранным; пишется активный вариант. `skipped` — переданные
+  `Skipped`-предложения плюс отклонённые обновления; оба UI передают только
+  выбранные заполнимые, поэтому для них это число неудачных обновлений
+  («не удалось» в итоге).
 - `Decks(ctx)` → проброс `Cards.Decks` (чтобы TUI не зависел от порта напрямую).
 
 Тест-даблы — подпакет (`deckbuilder/usecase/usecasetest`): программируемые фейки
@@ -261,8 +345,8 @@ table-тестами на этих фейках.
 Файлы пакета `internal/tui`:
 
 - `model.go` — `tea.Model`: enum `state`, компоненты, `Init/Update/View`.
-- `commands.go` — `tea.Cmd`-обёртки над сценариями `deckbuilder/usecase`: `AddWord`,
-  `ScanDeck`, `Apply`, `Decks`. TUI знает только про `deckbuilder/usecase`, не про порты
+- `commands.go` — `tea.Cmd`-обёртки над сценариями `deckbuilder/usecase`: `PreviewWord`,
+  `Complete`, добавление пачки (`addBatchCmd`), `ScanDeck`, `Apply`, `Decks`. TUI знает только про `deckbuilder/usecase`, не про порты
   и адаптеры.
 - `styles.go` — цветные стили lipgloss, собранные в одном месте (`View` берёт стили
   отсюда, цвета не хардкодятся по месту):
@@ -277,7 +361,7 @@ table-тестами на этих фейках.
 - `actions.go` — тип `action` (`actSelect`, `actBack`, `actQuit`, `actLookup`,
   `actManual`, `actClear`, `actAdd`, `actEdit`, `actSave`, `actFocusFront`,
   `actFocusBack`, `actNextWord`, `actToggle`, `actApply`, `actMenu`, `actPrevPage`,
-  `actNextPage`) и `Model.do`: вся логика переходов. Клавиши и касания только
+  `actNextPage`, `actVariant`) и `Model.do`: вся логика переходов. Клавиши и касания только
   переводят событие в действие, поэтому клавиша и кнопка не расходятся. Кнопки `Back` и
   `Cancel` обе вызывают `actBack`. `do` игнорирует `actAdd` вне предпросмотра и
   `actApply` вне списка дополнений: только они пишут в Anki.
@@ -297,6 +381,17 @@ table-тестами на этих фейках.
 - `lists.go` — `zoneDelegate` (обёртка над `list.DefaultDelegate`: строка дополняется
   до ширины списка и помечается зоной, поэтому тапается вся строка), `pageButtons`,
   листание (`page`) и прокрутка (`scroll`).
+- `completions.go` — блок подсказок на экране ввода: `compWindow` (показывается
+  столько строк, сколько помещается по высоте окна между полем и футером, возможно ни
+  одной), подсветка `↓`/`↑` (`compHighlight`), `inputChanged` (на каждое изменение
+  текста — `completeCmd`; ответ с устаревшим текстом отбрасывается), выбор строки
+  подставляет в поле её `Text` (артикль/`sich` + лемма) и запускает поиск; зоны
+  `completion-row-<i>`. `fitRow` обрезает строку по ширине окна и дополняет до
+  неё; им же пользуются строки списка дополнений.
+- `variants.go` — экран вариантов (`stateAddVariants`): строки с чекбоксами
+  (`variantChecked`, зоны `variant-row-<i>`), `addChecked` (добавляет отмеченные по
+  очереди, `addBatchCmd`), кнопка `Add (N)`, итог пачки `Added N of M` с строкой на
+  каждую неудачную карточку.
 - `scanlist.go` — окно строк списка дополнений (`scanWindow`, `scanOffset`,
   `scanFooterButtons`, `clampScanOffset`). Строка выводится в одну строку экрана
   (переводы строк и табуляции — пробелы) и обрезается по ширине окна.
@@ -323,30 +418,49 @@ Back, Quit; дополнения — Prev, Next, Apply с самым широк�
 Режим добавления слова (предпросмотр обязателен — карточка не пишется в Anki, пока
 пользователь не подтвердил):
 
-3. `stateAddInput` — `textinput`; Enter → preview-cmd (`PreviewWord`) →
-   `stateAddLoading`.
-4. `stateAddLoading` — `spinner` («Looking up»); по `previewDoneMsg{Note}` →
-   `stateAddPreview`, по `lookupErrMsg` → `stateAddResult` с ошибкой.
+3. `stateAddInput` — `textinput` и блок подсказок под ним; каждое изменение текста →
+   `completeCmd` → `completeMsg{text, items}`; `↓`/`↑` подсвечивают строку, Enter на
+   подсвеченной подставляет её `Text` и ищет, Enter без подсветки → preview-cmd
+   (`PreviewWord`) → `stateAddLoading`.
+4. `stateAddLoading` — `spinner` («Looking up»); по `previewDoneMsg{variants}`: один
+   вариант → `stateAddPreview`, несколько → `stateAddVariants`; по `lookupErrMsg` →
+   `stateAddResult` с ошибкой.
+4a. `stateAddVariants` — список вариантов с чекбоксами (отмечены `Preselected`); тап /
+   `space` — отметить, `e` — редактор для строки под курсором (после сохранения —
+   обратно в список), `Enter`/`Add (N)` → add-batch-cmd → `stateAddSaving` (N = 0 —
+   ничего), `Esc`/`Cancel` → `stateAddInput` со словом.
 5. `stateAddPreview` — рендер будущей карточки (Front/Back/tags); `Enter`/`y` →
    подтвердить → add-cmd (`AddNote`) → `stateAddSaving`; `Esc`/`n` → отмена →
    `stateAddInput` (кнопки `Add`/`Edit`/`Cancel`).
 6. `stateAddSaving` — `spinner` («Adding»); по `addDoneMsg`/`addErrMsg` →
-   `stateAddResult`.
-7. `stateAddResult` — итог (id заметки или ошибка); любая клавиша → `stateAddInput`.
+   `stateAddResult`; пачка — `addBatchDoneMsg` (по результату на карточку; частичный
+   успех не откатывается).
+7. `stateAddResult` — итог (id заметки, ошибка или `Added N of M` со строкой на каждую
+   неудачную карточку); любая клавиша → `stateAddInput`: после ошибки или если не
+   добавилась хотя бы одна карточка пачки — со словом (и запросом подсказок), иначе
+   с пустым полем.
 
 Режим сканирования:
 
 8. `stateScanLoading` — `spinner`; на входе запускает scan-cmd
    (`deckbuilder.ScanDeck`); по `scanDoneMsg` → `stateScanList`.
 9. `stateScanList` — список с чекбоксами и окном прокрутки (предложенные дополнения);
-   тап по строке или `space` — отметить/снять, `a` — применить выбранные (apply-cmd) →
+   тап по строке или `space` — отметить/снять, `v` / кнопка `Variant` — следующий
+   вариант неоднозначной строки (`? k/n`; такая строка не отмечена сама),
+   `a` — применить выбранные (apply-cmd с отмеченными незапропущенными) →
    `stateApplyLoading`, `Esc` → `stateModePick`.
 10. `stateApplyLoading` — `spinner`; по `applyDoneMsg` → `stateScanSummary`.
-11. `stateScanSummary` — итог (обновлено/пропущено) → `stateModePick`.
+11. `stateScanSummary` — итог `updated N   failed N   skipped N` → `stateModePick`:
+   `updated`/`failed` — из `applyDoneMsg` (отклонённые Anki обновления),
+   `skipped` (`notFilled`) — `Skipped`-строки (не найдено) плюс неотмеченные
+   неоднозначные; неотмеченные однозначные не считаются. Правило то же, что в
+   `MainViewModel.apply` на Android.
 
-Сообщения: `decksMsg`, `previewDoneMsg{flashcard.Note}`, `lookupErrMsg{error}`,
-`addDoneMsg{uint64}`, `addErrMsg{error}`, `scanDoneMsg{[]Suggestion}`,
-`scanErrMsg{error}`, `applyDoneMsg{updated, skipped int}`, `applyErrMsg{error}`.
+Сообщения (`commands.go`): `decksMsg{[]DeckName}`, `decksErrMsg{error}`,
+`previewDoneMsg{variants []deckbuilder.Variant}`, `lookupErrMsg{error}`,
+`completeMsg{text, items}`, `addDoneMsg{uint64}`, `addErrMsg{error}`,
+`addBatchDoneMsg{[]addResult}`, `scanDoneMsg{[]Suggestion}`, `scanErrMsg{error}`,
+`applyDoneMsg{updated, failed int}`, `applyErrMsg{error}`.
 
 Редактор: заголовок и поле каждого из Front/Back — отдельные зоны (`field-front-label`, `field-front`, `field-back-label`, `field-back`), чтобы видимое поле тапалось даже при обрезанном заголовке. Высота textarea Back в `setSize` — `clamp(h - editorChrome - footer, 2, 6)`, при неизвестной высоте 6.
 
@@ -359,12 +473,12 @@ Composition root — единственное место, где сходятс�
 
 - Флаги (с дефолтами под сетап пользователя, чтобы TUI запускался без флагов):
   `-anki` (`http://localhost:8765`), `-deck` (`DEUTSCH`), `-model` (`Простая`),
-  `-dict` (`data/de-compact.jsonl`). Если файла дампа нет — мягкий фолбэк на live
+  `-dict` (`data/de-compact.sqlite`). Если файла словаря нет — мягкий фолбэк на live
   Wiktionary API (не ошибка), с сообщением в stderr.
   `defaultDictPath` — `var`, а не `const`: пакетная сборка вшивает установленный
   путь через `-ldflags "-X main.defaultDictPath=..."`.
 - Создать `slog.Logger`, `ankiconnect` клиент → `flashcard/anki` адаптер (`Cards`),
-  `lexicon/wiktionary` адаптер (`Dictionary`), затем `deckbuilder/usecase` сервис с этими
+  `lexicon/wiktextract` (офлайн) или `lexicon/wiktionary` (live) адаптер (`Dictionary`), затем `deckbuilder/usecase` сервис с этими
   портами.
 - Собрать `tui` model с инъекцией сервиса `deckbuilder/usecase`.
 - `tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()`.
@@ -376,8 +490,8 @@ Composition root — единственное место, где сходятс�
 собирает пакет прямо из текущего чекаута (`source=()`, репо = `$startdir/../..`):
 
 - бинарь `cmd/anki` → `/usr/bin/anki-deutsch` (имя `anki` занято самим Anki);
-- `data/de-compact.jsonl` → `/usr/share/anki-deutsch/de-compact.jsonl`, путь вшит в
-  `defaultDictPath` через `-X`; без дампа таргет и `prepare()` падают с подсказкой;
+- `data/de-compact.sqlite` → `/usr/share/anki-deutsch/de-compact.sqlite`, путь вшит в
+  `defaultDictPath` через `-X`; без словаря таргет и `prepare()` падают с подсказкой;
 - `pkgver` = `r<число коммитов>.<short sha>`; `check()` гоняет `go test ./...`.
 
 `BUILDDIR` указывает на `packaging/arch/_build`: каталоги с `_` Go пропускает в
@@ -398,11 +512,12 @@ Android-аналог `cmd/anki` + `internal/tui`: composition root и единс
 
 - `Bridge` — интерфейс, который реализует Kotlin (см. `ankidroid.Store`);
   `var _ ankidroid.Store = Bridge(nil)` держит их в синхроне.
-- `NewApp(bridge, dictPath) (*App, error)` — офлайн-дамп (только SQLite,
+- `NewApp(bridge, dictPath) (*App, error)` — офлайн-словарь (SQLite схемы 2,
   `wiktextract.OpenSQLite`), если файл есть и открывается, иначе live
   Wiktionary с таймаутом HTTP 20 с (мобильная сеть виснет чаще). Имя `NewApp`, а не
   `New`: иначе в Kotlin получится `Mobile.new_`.
-- `App.Decks() *StringList`, `App.Preview(lemma) *Note`, `App.Add(deck, *Note) int64`,
+- `App.Decks() *StringList`, `App.Preview(lemma) *Variants`, `App.Complete(text)
+  *Completions`, `App.Add(deck, *Note) int64`,
   `App.Scan(deck) *Scan`, `App.Apply(*Scan) *ApplyResult`, `App.Offline() bool`,
   `App.Close() error`.
 - `Close` освобождает файл офлайн-словаря. Kotlin обязан вызвать его у каждого `App`,
@@ -410,15 +525,20 @@ Android-аналог `cmd/anki` + `internal/tui`: composition root и единс
   ViewModel): финализаторов на стороне Go нет, иначе каждый брошенный `App` держит
   открытый SQLite-хэндл до конца процесса. Повторный `Close` безвреден.
 - Файл словаря, который есть, но не открывается (битая загрузка, другая версия схемы,
-  JSONL), — **не ошибка**: предупреждение в лог и фолбэк на live Wiktionary
+  JSONL, схема 1), — **не ошибка**: предупреждение в лог и фолбэк на live Wiktionary
   (`Offline() == false`). Иначе приложение не смогло бы стартовать и добраться до
   экрана, с которого скачивается исправный словарь.
-- Коллекции — обёртки `Len()`/`Get(i)` (`StringList`, `Scan`); ID — `int64`; теги —
+- Коллекции — обёртки `Len()`/`Get(i)` (`StringList`, `Scan`, `Variants`,
+  `Completions`; `Variant` — `Note`, `Preselected`, `ProperName`; `Completion` —
+  `Lemma`, `Gloss`); ID — `int64`; теги —
   строка через пробел.
-- «Слово не найдено» — `Preview` возвращает `nil` без ошибки: сентинел-ошибки
+- «Слово не найдено» — `Preview` возвращает `nil` (`null`) без ошибки: сентинел-ошибки
   (`lexicon.ErrNotFound`) через gomobile не проходят.
 - `Scan.Get(i)` отдаёт общий `*Suggestion`: UI переключает `Selected` на месте и
-  передаёт `Scan` обратно в `Apply`. Заполнимые предложения выбраны сразу, как в TUI.
+  передаёт `Scan` обратно в `Apply`. Заполнимые предложения с одним вариантом выбраны
+  сразу, неоднозначные — нет; `ChoiceCount()`, `Chosen()` и `Choose(i)` переключают
+  вариант (Front и Preview следуют за ним, `Apply` пишет активный).
+- `Complete` пуст, если текст короток или словарь онлайновый.
   Карта полей (`map[string]string`) не биндится и хранится в неэкспортируемом поле.
 - Все вызовы блокирующие — Kotlin вызывает их на `Dispatchers.IO`. `context` наружу
   не выставлен; отмена долгого `Scan` — открытый вопрос.
@@ -442,7 +562,7 @@ android/app/src/main/kotlin/io/github/uroborosq/ankideutsch/
   anki/AnkiStore.kt            интерфейс доступа к AnkiDroid + NoteRow
   anki/AnkiDroidBridge.kt      логика моста (тот же набор методов, что у Go-`Bridge`)
   anki/ContentProviderStore.kt AnkiStore на AddContentApi + ContentResolver
-  core/Core.kt                 Core / ScanSession / Card / ScanItem — юзкейсы для UI
+  core/Core.kt                 Core / ScanSession / Card / Variant / Completion / ScanItem — юзкейсы для UI
   core/GoCore.kt               Core поверх ankideutsch.mobile.App
   dict/DictionaryDownloader.kt загрузка офлайн-словаря (gunzip в файл, атомарно)
   ui/Screen.kt, MainViewModel.kt   машина состояний (аналог модели TUI)
@@ -492,8 +612,18 @@ android/app/src/main/kotlin/io/github/uroborosq/ankideutsch/
 
 UI — одна Activity, состояние в `MainViewModel` (`StateFlow<Screen>`), все вызовы
 `Core` на `Dispatchers.IO`. Экраны повторяют TUI: выбор deck → меню режима →
-добавление слова (ввод → превью → редактор) или сканирование (список с чекбоксами →
-итог). Отличия от TUI: отдельного экрана «Результат» нет — «Added note N» или
+добавление слова (ввод с блоком подсказок → превью или экран вариантов `Screen.Variants`
+с чекбоксами → редактор) или сканирование (список с чекбоксами, переключение варианта
+неоднозначной строки → итог). Подсказки запрашиваются на каждое изменение текста
+(`onWordChange`, устаревший ответ отбрасывается), выбор — `onCompletionPick(text)`
+(в поле — `Completion.text`: набранные артикль/`sich` + лемма); возврат с превью или
+экрана вариантов к вводу восстанавливает слово и заново запрашивает подсказки, как
+в TUI; варианты добавляются по одному, результат — «Added N of M» строкой на экране
+ввода (если не добавилась хотя бы одна — с перечнем неудачных, слово сохраняется;
+очищается, только когда добавлены все). Итог сканирования — `Screen.ScanDone`
+с тремя числами по тому же правилу, что в TUI: `updated`, `failed` (из
+`ApplyOutcome`), `skipped` — `skipped`-строки плюс неотмеченные неоднозначные
+(`ScanItem.ambiguous`). Отличия от TUI: отдельного экрана «Результат» нет — «Added note N» или
 ошибка показываются строкой на экране ввода; ошибка AnkiDroid/словаря при загрузке
 deck'ов, сканировании или применении — экран с сообщением и `Retry`. Действие, не
 подходящее текущему экрану (двойной тап), игнорируется; пока идёт запрос (поиск,
@@ -504,10 +634,11 @@ deck'ов, сканировании или применении — экран �
 открыть AnkiDroid/настройки); есть → запуск `MainViewModel.start`.
 
 Офлайн-словарь — SQLite-дамп (см. `wiktextract`), в APK не входит. Он **скачивается
-по кнопке** на экране меню (`de-compact.sqlite.gz`, ~18 МБ, из отдельного релиза с
-фиксированным тегом `dictionary-v1` — номер в теге равен версии схемы словаря;
-workflow релиза дополнительно кладёт копию в каждый релиз приложения, потому что
-версия 0.1.0 качает словарь из «latest») в `filesDir`, распаковывается
+по кнопке** на экране меню (`de-compact.sqlite.gz`, ~16 МБ, из отдельного релиза с
+фиксированным тегом `dictionary-v2` — номер в теге равен версии схемы словаря;
+публикация этого релиза — ручной шаг, см. README. Workflow релиза по-прежнему кладёт
+в каждый релиз приложения копию из `dictionary-v1` (схема 1), потому что версия 0.1.0
+качает словарь из «latest» и читает только её) в `filesDir`, распаковывается
 на лету в `.part` и переименовывается только целиком; после установки `Core`
 пересоздаётся. Если скачанный файл не открылся как словарь, статус — «could not be
 opened», работа продолжается на live Wiktionary, загрузку можно повторить. Пока словаря нет — live Wiktionary. Нужно разрешение `INTERNET`.
@@ -543,9 +674,11 @@ GitHub-релиз; `versionCode = major·10⁶ + minor·10³ + patch`. Один 
 
 Unit-тесты лежат рядом с кодом в каждом пакете (`testdata/` для фикстур):
 
-- `internal/lexicon/wiktextract` — SQLite-дамп: точный/регистронезависимый поиск
-  (в т. ч. не-ASCII), «первая запись выигрывает», версия схемы, отмена `ctx`;
-  `cmd/wikt-import` — выбор формата по суффиксу и `-compact`.
+- `internal/lexicon/wiktextract` — SQLite-словарь: поиск без учёта регистра (в т. ч.
+  не-ASCII) со всеми записями омографов, `rank`, подсказки (`Complete`: группы, квота
+  близких, порядок, фоновая загрузка и `Close` во время неё), отказ от JSONL и схемы
+  1, отмена `ctx`; `cmd/wikt-import` — выбор формата по суффиксу, `-compact`, запись
+  каждой записи без схлопывания; `TestRealDictionary` — на настоящем словаре (см. §1).
 - `internal/lexicon/wiktextract` — `ParseEntry` на реальных JSON-фикстурах kaikki
   (существительное с/без Plural, глагол, прилагательное), `Client.Open`+`Lookup`
   на компактном дампе.
@@ -559,13 +692,14 @@ Unit-тесты лежат рядом с кодом в каждом пакете
 - `android/` (JVM, `task android:test`) — `FieldsTest` (форматы AnkiDroid и JSON
   моста), `AnkiDroidBridgeTest` (фейковый `AnkiStore`: выбор типа заметки, дубликаты,
   пропуск чужих типов, сохранение остальных полей), `DictionaryDownloaderTest`
-  (атомарность, не-gzip, обрыв), `MainViewModelTest` (переходы на фейковом `Core`).
+  (атомарность, не-gzip, обрыв), `MainViewModelTest` (переходы на фейковом `Core`: подсказки, экран вариантов, переключение варианта при сканировании).
   `ContentProviderStore`, `GoCore` и composable-экраны проверяются только на устройстве.
-- `mobile` — in-memory `Bridge` + фейковый словарь: `Preview` (в т. ч. `nil` при
-  «не найдено»), `Add`, `Scan`/`Apply` с выбором и ошибками, выбор словаря в `NewApp`
+- `mobile` — in-memory `Bridge` + фейковый словарь: `Preview` (варианты; `nil` при
+  «не найдено»), `Complete`, `Add`, `Scan`/`Apply` с выбором и ошибками, выбор словаря в `NewApp`
   (временный дамп / отсутствующий файл). Биндибельность API — `task mobile:check`.
 - `pkg/ankiconnect` — `httptest.Server`: конверт и проброс ошибок из тела.
-- `internal/deckbuilder/usecase` — трансляция `Word → Note`, `ScanDeck`/`Apply`,
+- `internal/deckbuilder/usecase` — трансляция `Word → Note`, `PreviewWord` и `Complete`,
+  сужение/ранжирование/слияние кандидатов, `ScanDeck`/`Apply` с вариантами,
   извлечение lemma (на фейках `usecasetest`).
 - `internal/tui` — `Update(msg) -> model` чистый: подаём сообщения, проверяем
   переходы (на фейке `Service`); терминал не нужен.
@@ -592,12 +726,16 @@ Contract-тесты — compile-time-проверки структурного �
    `NotesInfo`, `UpdateNoteFields`).
 5. Поддомен `flashcard`: модель (корень) + адаптер `anki` с тестами.
 6. Ядро `deckbuilder`: модель `Suggestion` (корень) + `usecase` (порты, трансляция,
-   сценарии `AddWord`/`ScanDeck`/`Apply`/`Decks`) + тесты.
+   сценарии `PreviewWord`/`Complete`/`ScanDeck`/`Apply`/`Decks`) + тесты.
 7. TUI (Bubble Tea) — оба режима (`internal/tui`).
 8. Связка в `cmd/anki/main.go`.
 9. Android: адаптер `flashcard/ankidroid` + фасад `mobile/`, SQLite-словарь,
    Kotlin-приложение в `android/` (§7) — сделано; проверено на эмуляторе
    (Android 12, x86_64, AnkiDroid 2.25.3), на физическом устройстве (arm64) — нет.
+10. Омографы и подсказки при вводе: словарь SQLite схемы 2 (все записи на написание,
+    `rank`, `Complete`), кандидаты и варианты в `usecase`, экран вариантов и блок
+    подсказок в TUI и Android, переключение варианта при сканировании; десктоп читает
+    только SQLite. Проверено на настоящем словаре (`TestRealDictionary`).
 
 ## Открытые вопросы
 

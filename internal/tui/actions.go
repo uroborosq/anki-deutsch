@@ -27,7 +27,8 @@ const (
 	actFocusFront        // focus the Front field of the editor
 	actFocusBack         // focus the Back field of the editor
 	actNextWord          // leave the result screen for the next word
-	actToggle            // toggle the suggestion under the cursor
+	actToggle            // toggle the suggestion or variant under the cursor
+	actVariant           // switch the suggestion under the cursor to its next variant
 	actApply             // apply the selected suggestions
 	actMenu              // return from the scan summary to the mode picker
 	actPrevPage          // previous page of the active list
@@ -57,8 +58,14 @@ func (m *Model) do(act action) (tea.Model, tea.Cmd) {
 		return m.enterManualEdit(lemma)
 	case actClear:
 		m.input.Reset()
+		m.clearCompletions()
+
 		return m, nil
 	case actAdd:
+		if m.state == stateAddVariants {
+			return m.addChecked()
+		}
+
 		if m.state != stateAddPreview {
 			return m, nil
 		}
@@ -77,11 +84,15 @@ func (m *Model) do(act action) (tea.Model, tea.Cmd) {
 		m.editFocus = 1
 		return m, m.focusEditField()
 	case actNextWord:
-		// On failure (e.g. the word was not found) keep the word so it can be
-		// fixed; on success start fresh.
-		return m.returnToInput(m.lastErr != nil)
+		// On failure (e.g. the word was not found, or any selected variant was
+		// not added) keep the word so it can be fixed or retried; only when
+		// every card was added start fresh.
+		return m.returnToInput(m.lastErr != nil || m.batchAdded() < len(m.batch))
 	case actToggle:
 		m.toggleCurrent()
+		return m, nil
+	case actVariant:
+		m.nextVariant()
 		return m, nil
 	case actApply:
 		if m.state != stateScanList {
@@ -136,7 +147,7 @@ func (m *Model) back() (tea.Model, tea.Cmd) {
 	case stateAddInput:
 		m.input.Blur()
 		m.state = stateModePick
-	case stateAddPreview:
+	case stateAddPreview, stateAddVariants:
 		// Discard the preview but keep the word so it can be corrected.
 		return m.returnToInput(true)
 	case stateAddEdit:
@@ -149,6 +160,11 @@ func (m *Model) back() (tea.Model, tea.Cmd) {
 			return m.returnToInput(true)
 		}
 
+		if m.variantEdit {
+			m.state = stateAddVariants
+			return m, nil
+		}
+
 		m.state = stateAddPreview
 	case stateScanList:
 		m.state = stateModePick
@@ -158,8 +174,11 @@ func (m *Model) back() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// lookup submits the typed word to the dictionary.
+// lookup submits the typed word to the dictionary, or the highlighted
+// completion's lemma when a completion row is highlighted.
 func (m *Model) lookup() (tea.Model, tea.Cmd) {
+	m.takeHighlighted()
+
 	lemma := strings.TrimSpace(m.input.Value())
 	if lemma == "" {
 		return m, nil
@@ -171,21 +190,49 @@ func (m *Model) lookup() (tea.Model, tea.Cmd) {
 	return m, tea.Batch(m.spinner.Tick, previewWordCmd(m.svc, lemma))
 }
 
-// saveEdit commits the editor fields into previewNote and returns to the preview.
+// saveEdit commits the editor fields into previewNote and returns to the
+// preview, or into the edited variant and returns to the variants screen.
 func (m *Model) saveEdit() (tea.Model, tea.Cmd) {
-	m.previewNote.Front = strings.TrimSpace(m.editFront.Value())
-	m.previewNote.Back = strings.TrimRight(m.editBack.Value(), "\n")
+	note := &m.previewNote
+	m.state = stateAddPreview
+
+	if m.variantEdit {
+		note = &m.variants[m.variantCursor].Note
+		m.state = stateAddVariants
+	}
+
+	note.Front = strings.TrimSpace(m.editFront.Value())
+	note.Back = strings.TrimRight(m.editBack.Value(), "\n")
 	m.editFront.Blur()
 	m.editBack.Blur()
-	m.state = stateAddPreview
 
 	return m, nil
 }
 
-// toggleCurrent flips the selection of the suggestion under the cursor; skipped
-// suggestions cannot be selected.
+// toggleCurrent flips the variant under the cursor on the variants screen, or
+// the selection of the suggestion under the cursor; skipped suggestions cannot
+// be selected.
 func (m *Model) toggleCurrent() {
+	if m.state == stateAddVariants {
+		if len(m.variants) > 0 {
+			m.variantChecked[m.variantCursor] = !m.variantChecked[m.variantCursor]
+		}
+
+		return
+	}
+
 	if len(m.suggestions) > 0 && !m.suggestions[m.cursor].Skipped {
 		m.selected[m.cursor] = !m.selected[m.cursor]
 	}
+}
+
+// nextVariant switches the suggestion under the cursor to its next variant; a
+// suggestion with one variant or none is left as is.
+func (m *Model) nextVariant() {
+	if m.state != stateScanList || len(m.suggestions) == 0 {
+		return
+	}
+
+	s := m.suggestions[m.cursor]
+	m.suggestions[m.cursor] = s.Choose(s.Chosen + 1)
 }

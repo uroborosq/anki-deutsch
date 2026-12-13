@@ -67,6 +67,29 @@ func TestParseNoun(t *testing.T) {
 	}
 }
 
+// kaikki tags surnames and toponyms with pos "name"; they keep an Unknown part
+// of speech but are marked, so the use case can rank them after real words.
+func TestParseEntryProperName(t *testing.T) {
+	line := []byte(`{"word": "Schmuck", "pos": "name", "lang_code": "de", "senses": [{"glosses": ["deutscher Familienname"]}]}`)
+
+	w, ok := ParseEntry(line)
+	if !ok {
+		t.Fatal("ParseEntry rejected a name entry")
+	}
+
+	if !w.ProperName {
+		t.Error("ProperName = false, want true")
+	}
+
+	if w.PartOfSpeech != lexicon.Unknown {
+		t.Errorf("PartOfSpeech = %v, want Unknown", w.PartOfSpeech)
+	}
+
+	if noun := loadWord(t, "haus.jsonl", "Haus"); noun.ProperName {
+		t.Error("Haus: ProperName = true, want false")
+	}
+}
+
 func TestParseNounUncountable(t *testing.T) {
 	w := loadWord(t, "obst.jsonl", "Obst")
 	if w.Gender != lexicon.Neuter {

@@ -3,7 +3,6 @@ package wiktextract
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,22 +12,23 @@ import (
 	"anki/internal/lexicon"
 )
 
-// Client must satisfy the outbound Dictionary port.
-var _ usecase.Dictionary = (*Client)(nil)
+// Client must satisfy the outbound Dictionary port and the optional
+// Completer capability.
+var (
+	_ usecase.Dictionary = (*Client)(nil)
+	_ usecase.Completer  = (*Client)(nil)
+)
 
-// writeCompact builds a compact dump (one lexicon.Word JSON per line) from the
-// raw kaikki fixtures, mirroring what cmd/wikt-import produces.
-func writeCompact(t *testing.T) string {
+// writeFixtureDict builds an SQLite dictionary from the raw kaikki fixtures,
+// mirroring what cmd/wikt-import produces.
+func writeFixtureDict(t *testing.T) string {
 	t.Helper()
-	out := filepath.Join(t.TempDir(), "compact.jsonl")
+	out := filepath.Join(t.TempDir(), "dict.sqlite")
 
-	wf, err := os.Create(out)
+	w, err := CreateSQLite(out)
 	if err != nil {
-		t.Fatalf("create compact: %v", err)
+		t.Fatalf("CreateSQLite: %v", err)
 	}
-	defer func() { _ = wf.Close() }()
-
-	enc := json.NewEncoder(wf)
 
 	for _, fixture := range []string{"haus.jsonl", "lernen.jsonl", "schnell.jsonl", "obst.jsonl"} {
 		rf, err := os.Open(filepath.Join("testdata", fixture))
@@ -40,9 +40,9 @@ func writeCompact(t *testing.T) string {
 		sc.Buffer(make([]byte, 0, 1<<20), 1<<24)
 
 		for sc.Scan() {
-			if w, ok := ParseEntry(sc.Bytes()); ok {
-				if err := enc.Encode(w); err != nil {
-					t.Fatalf("encode: %v", err)
+			if word, ok := ParseEntry(sc.Bytes()); ok {
+				if err := w.Add(word); err != nil {
+					t.Fatalf("Add: %v", err)
 				}
 			}
 		}
@@ -50,29 +50,36 @@ func writeCompact(t *testing.T) string {
 		_ = rf.Close()
 	}
 
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close writer: %v", err)
+	}
+
 	return out
 }
 
 func TestClientLookup(t *testing.T) {
-	c, err := Open(writeCompact(t))
+	c, err := Open(writeFixtureDict(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	defer func() { _ = c.Close() }()
 
 	if c.Len() == 0 {
-		t.Fatal("no lemmas loaded")
+		t.Fatal("no entries")
 	}
 
-	w, err := c.Lookup(context.Background(), "Haus")
+	words, err := c.Lookup(context.Background(), "Haus")
 	if err != nil {
 		t.Fatalf("Lookup Haus: %v", err)
 	}
+
+	w := &words[0]
 
 	if w.Plural != "Häuser" {
 		t.Errorf("Plural = %q, want Häuser", w.Plural)
 	}
 
-	// Case-insensitive fallback: lowercase "haus" still resolves.
+	// Case-insensitive: lowercase "haus" still resolves.
 	if _, err := c.Lookup(context.Background(), "haus"); err != nil {
 		t.Errorf("folded Lookup haus: %v", err)
 	}

@@ -25,6 +25,7 @@ func TestButtonsPerState(t *testing.T) {
 		{"mode pick with flag deck", "Deutsch", stateModePick, []string{"quit"}},
 		{"input", "Deutsch", stateAddInput, []string{"lookup", "manual", "clear", "back"}},
 		{"preview", "Deutsch", stateAddPreview, []string{"add", "edit", "cancel"}},
+		{"variants", "Deutsch", stateAddVariants, []string{"add", "edit", "cancel"}},
 		{"edit", "Deutsch", stateAddEdit, []string{"save", "cancel"}},
 		{"result", "Deutsch", stateAddResult, []string{"next"}},
 		{"scan list", "Deutsch", stateScanList, []string{"apply", "back"}},

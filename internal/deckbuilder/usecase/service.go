@@ -3,6 +3,8 @@ package usecase
 import (
 	"context"
 	"errors"
+	"strings"
+	"unicode/utf8"
 
 	"anki/internal/deckbuilder"
 	"anki/internal/flashcard"
@@ -22,38 +24,74 @@ func NewService(dict Dictionary, cards Cards) Service {
 
 var _ Service = (*service)(nil)
 
-// PreviewWord looks up a word and translates it to a Note without writing to
-// Anki, so the UI can show the card and ask for confirmation before AddNote.
-func (s *service) PreviewWord(ctx context.Context, lemma string) (flashcard.Note, error) {
-	// Users type the word as it appears on a card ("das Obst", "sich freuen"),
-	// but Wiktionary pages are titled by the bare lemma. Strip the article/sich
-	// before lookup, same as ScanDeck does; translate() re-adds the article from
-	// the looked-up gender.
-	lemma = extractLemma(lemma)
+// PreviewWord looks up a word and builds the cards it can produce without
+// writing to Anki, so the UI can show them and ask for confirmation. The typed
+// article and "sich" narrow homographs; letter case only orders them.
+func (s *service) PreviewWord(ctx context.Context, text string) ([]deckbuilder.Variant, error) {
+	lemma, h := parseFront(text)
 
-	w, err := s.dict.Lookup(ctx, lemma)
+	words, err := s.lookup(ctx, lemma)
 	if err != nil {
-		return flashcard.Note{}, err
+		return nil, err
 	}
 
-	return translate(w), nil
+	return variants(rank(narrow(words, lemma, h, false), lemma)), nil
+}
+
+// lookup is Dictionary.Lookup that also treats an empty result as
+// lexicon.ErrNotFound, so a dictionary breaking that promise cannot yield a
+// lookup with no cards.
+func (s *service) lookup(ctx context.Context, lemma string) ([]lexicon.Word, error) {
+	words, err := s.dict.Lookup(ctx, lemma)
+	if err == nil && len(words) == 0 {
+		return nil, lexicon.ErrNotFound
+	}
+
+	return words, err
+}
+
+// minCompleteRunes is the shortest typed lemma that triggers suggestions.
+const minCompleteRunes = 2
+
+// maxCompletions caps the suggestion rows.
+const maxCompletions = 6
+
+// Complete suggests spellings for a partly typed word when the dictionary can.
+func (s *service) Complete(ctx context.Context, text string) ([]deckbuilder.Completion, error) {
+	lemma, _ := parseFront(text)
+	if utf8.RuneCountInString(lemma) < minCompleteRunes {
+		return nil, nil
+	}
+
+	c, ok := s.dict.(Completer)
+	if !ok {
+		return nil, nil
+	}
+
+	matches, err := c.Complete(ctx, lemma, maxCompletions)
+	if err != nil {
+		return nil, err
+	}
+
+	prefix := strings.Join(leadingHints(text), " ")
+
+	out := make([]deckbuilder.Completion, 0, len(matches))
+	for _, m := range matches {
+		pick := m.Lemma
+		if prefix != "" {
+			pick = prefix + " " + m.Lemma
+		}
+
+		out = append(out, deckbuilder.Completion{Lemma: m.Lemma, Gloss: gloss(m.Words), Text: pick})
+	}
+
+	return out, nil
 }
 
 // AddNote stores an already-built Note (typically one returned by PreviewWord
 // and confirmed by the user) in the deck.
 func (s *service) AddNote(ctx context.Context, deck flashcard.DeckName, note flashcard.Note) (uint64, error) {
 	return s.cards.Add(ctx, deck, note)
-}
-
-// AddWord looks up a word and adds it to a deck in one step, without the
-// preview/confirm round-trip. Kept for non-interactive callers.
-func (s *service) AddWord(ctx context.Context, deck flashcard.DeckName, lemma string) (uint64, error) {
-	note, err := s.PreviewWord(ctx, lemma)
-	if err != nil {
-		return 0, err
-	}
-
-	return s.AddNote(ctx, deck, note)
 }
 
 // ScanDeck finds incomplete notes in a deck and proposes enrichments.
@@ -65,9 +103,9 @@ func (s *service) ScanDeck(ctx context.Context, deck flashcard.DeckName) ([]deck
 
 	suggestions := make([]deckbuilder.Suggestion, 0, len(notes))
 	for _, note := range notes {
-		lemma := extractLemma(note.Front)
+		lemma, h := parseFront(note.Front)
 
-		w, err := s.dict.Lookup(ctx, lemma)
+		words, err := s.lookup(ctx, lemma)
 		if err != nil {
 			reason := "not found"
 			if !errors.Is(err, lexicon.ErrNotFound) {
@@ -84,13 +122,19 @@ func (s *service) ScanDeck(ctx context.Context, deck flashcard.DeckName) ([]deck
 			continue
 		}
 
-		back := translate(w).Back
-		suggestions = append(suggestions, deckbuilder.Suggestion{
-			NoteID:  note.ID,
-			Lemma:   lemma,
-			Fields:  map[string]string{"Back": back},
-			Preview: back,
-		})
+		vs := variants(rank(narrow(words, lemma, h, true), lemma))
+		choices := make([]deckbuilder.Choice, len(vs))
+
+		for i, v := range vs {
+			choices[i] = deckbuilder.Choice{
+				Front:   v.Note.Front,
+				Fields:  map[string]string{"Back": v.Note.Back},
+				Preview: v.Note.Back,
+			}
+		}
+
+		sg := deckbuilder.Suggestion{NoteID: note.ID, Lemma: lemma, Choices: choices}
+		suggestions = append(suggestions, sg.Choose(0))
 	}
 
 	return suggestions, nil

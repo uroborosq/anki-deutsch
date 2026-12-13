@@ -32,6 +32,7 @@ task test
 go test -run TestName # run a single test
 task lint
 task fmt
+task dict             # download the kaikki dump and build data/de-compact.sqlite (offline dictionary, SQLite schema 2)
 task android:test     # JVM unit tests of the Kotlin app (android/)
 task android:apk      # Go core (.aar) + debug APK
 task android:release  # release APKs per ABI (signed if android/keystore.properties exists)
@@ -60,13 +61,14 @@ internal/
   lexicon/                # SUBDOMAIN — root: MODEL only
     word.go               #   Word, PartOfSpeech, Gender, grammar value objects
     wiktionary/           #   adapter subpackage: German Wiktionary -> lexicon.Word
+    wiktextract/          #   adapter subpackage: offline SQLite dictionary (kaikki dump, schema 2) -> lexicon.Word; also completions
   flashcard/              # SUBDOMAIN — root: MODEL only
     note.go               #   Note, Field, Deck, DeckName + completeness invariant
     anki/                 #   adapter subpackage: card storage via pkg/ankiconnect
     ankidroid/            #   adapter subpackage: card storage in AnkiDroid via a Kotlin bridge
   deckbuilder/             # CORE SUBDOMAIN — root: MODEL only
     suggestion.go         #   Suggestion
-    usecase/              #   use-case layer: AddWord, ScanDeck, Apply, Decks + ports
+    usecase/              #   use-case layer: PreviewWord, Complete, ScanDeck, Apply, Decks + ports
   tui/                    # interface layer: Bubble Tea UI (depends only on deckbuilder/usecase)
 
 pkg/ankiconnect/          # reusable low-level AnkiConnect HTTP client (Adapter + envelope)
@@ -75,7 +77,7 @@ mobile/                   # Android composition root + gomobile-bindable facade 
 android/                  # Android app (Kotlin/Compose, Gradle): AnkiDroid bridge, view model, UI
 ```
 
-Rules of thumb: the entry point lives only under `cmd/`; a subdomain root is pure model, its adapters and application code go in subpackages. **Ports (interfaces) are declared by the consumer**, i.e. the use-case layer `deckbuilder/usecase` (Go idiom "accept interfaces"); adapters in `lexicon/wiktionary` and `flashcard/anki` satisfy them structurally without importing the core. Cross-subdomain mapping (lexicon `Word` → flashcard `Note`) is an explicit translation in `deckbuilder/usecase`, never a shared struct reused across subdomains. The TUI talks only to `deckbuilder/usecase`, never to a subdomain port directly. The Kotlin app in `android/` mirrors this split: everything that needs a device sits behind `AnkiStore` (AnkiDroid) and `Core` (the Go library), so the bridge logic and the view model are plain JVM-tested Kotlin — keep logic out of `ContentProviderStore`, `GoCore` and the composables. `mobile/` is the Android counterpart of `cmd/anki` + `tui`: its exported API must stay within gomobile's type subset (no `context`, maps, slices other than `[]byte`, unsigned ints, or >2 results) — run `task mobile:check` after changing it. The AnkiConnect HTTP client is reusable, so it lives under `pkg/ankiconnect`; the `flashcard/anki` adapter translates flashcard model types to/from its DTOs.
+Rules of thumb: the entry point lives only under `cmd/`; a subdomain root is pure model, its adapters and application code go in subpackages. **Ports (interfaces) are declared by the consumer**, i.e. the use-case layer `deckbuilder/usecase` (Go idiom "accept interfaces"); adapters in `lexicon/wiktionary` and `flashcard/anki` satisfy them structurally without importing the core. The offline dictionary is SQLite only (desktop and Android); suggestions while typing are an optional capability (`usecase.Completer`) that only `wiktextract` implements. Cross-subdomain mapping (lexicon `Word` → flashcard `Note`) is an explicit translation in `deckbuilder/usecase`, never a shared struct reused across subdomains. The TUI talks only to `deckbuilder/usecase`, never to a subdomain port directly. The Kotlin app in `android/` mirrors this split: everything that needs a device sits behind `AnkiStore` (AnkiDroid) and `Core` (the Go library), so the bridge logic and the view model are plain JVM-tested Kotlin — keep logic out of `ContentProviderStore`, `GoCore` and the composables. `mobile/` is the Android counterpart of `cmd/anki` + `tui`: its exported API must stay within gomobile's type subset (no `context`, maps, slices other than `[]byte`, unsigned ints, or >2 results) — run `task mobile:check` after changing it. The AnkiConnect HTTP client is reusable, so it lives under `pkg/ankiconnect`; the `flashcard/anki` adapter translates flashcard model types to/from its DTOs.
 
 ## Architecture
 

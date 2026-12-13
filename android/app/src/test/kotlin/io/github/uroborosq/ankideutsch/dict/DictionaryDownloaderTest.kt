@@ -4,6 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -30,6 +31,11 @@ class DictionaryDownloaderTest {
     private fun target() = File(tmp.root, "dict.sqlite")
 
     private fun part() = File(tmp.root, "dict.sqlite.part")
+
+    @Test
+    fun `the download comes from the dictionary-v2 release`() {
+        assertTrue(DictionaryDownloader.URL.endsWith("/dictionary-v2/de-compact.sqlite.gz"))
+    }
 
     @Test
     fun `install gunzips into the target`() {

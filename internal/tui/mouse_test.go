@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"anki/internal/deckbuilder"
 	"anki/internal/deckbuilder/usecase/usecasetest"
 	"anki/internal/flashcard"
 )
@@ -28,8 +29,8 @@ func inputScreen(t *testing.T, svc usecasetest.FakeService) *Model {
 
 func TestTapLookupStartsPreview(t *testing.T) {
 	m := inputScreen(t, usecasetest.FakeService{
-		PreviewWordFunc: func(_ context.Context, _ string) (flashcard.Note, error) {
-			return flashcard.Note{Front: "der Hund"}, nil
+		PreviewWordFunc: func(_ context.Context, _ string) ([]deckbuilder.Variant, error) {
+			return []deckbuilder.Variant{{Note: flashcard.Note{Front: "der Hund"}, Preselected: true}}, nil
 		},
 	})
 	m.input.SetValue("Hund")
@@ -75,7 +76,7 @@ func TestTapEditorFieldsSwitchFocus(t *testing.T) {
 
 func TestTapPreviewAdd(t *testing.T) {
 	m := inputScreen(t, usecasetest.FakeService{})
-	m, _ = update(t, m, previewDoneMsg{note: flashcard.Note{Front: "der Hund", Back: "собака"}})
+	m, _ = update(t, m, oneVariant(flashcard.Note{Front: "der Hund", Back: "собака"}))
 
 	m, cmd := tap(t, m, "btn-add")
 	if m.state != stateAddSaving || cmd == nil {

@@ -19,7 +19,7 @@ object DictionaryDownloader {
      * that reads another schema must point at another tag.
      */
     const val URL =
-        "https://github.com/uroborosq/anki-deutsch/releases/download/dictionary-v1/de-compact.sqlite.gz"
+        "https://github.com/uroborosq/anki-deutsch/releases/download/dictionary-v2/de-compact.sqlite.gz"
     const val FILE_NAME = "de-compact.sqlite"
 
     private const val CONNECT_TIMEOUT_MS = 20_000

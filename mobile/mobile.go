@@ -144,12 +144,13 @@ func (a *App) Decks() (*StringList, error) {
 	return &StringList{items: names}, nil
 }
 
-// Preview looks up a word and builds the card that would be added, without
-// writing anything. It returns a nil Note (null in Kotlin) and no error when
-// the word is not in the dictionary, so the UI can tell "not found" from a
-// real failure — gomobile does not carry sentinel errors across.
-func (a *App) Preview(lemma string) (*Note, error) {
-	n, err := a.svc.PreviewWord(context.Background(), lemma)
+// Preview looks up a word and builds the cards that would be added, one Variant
+// per distinct reading (der See / die See), without writing anything. It
+// returns nil Variants (null in Kotlin) and no error when the word is not in
+// the dictionary, so the UI can tell "not found" from a real failure — gomobile
+// does not carry sentinel errors across.
+func (a *App) Preview(lemma string) (*Variants, error) {
+	vs, err := a.svc.PreviewWord(context.Background(), lemma)
 	if errors.Is(err, lexicon.ErrNotFound) {
 		return nil, nil
 	}
@@ -158,7 +159,29 @@ func (a *App) Preview(lemma string) (*Note, error) {
 		return nil, err
 	}
 
-	return fromNote(n), nil
+	items := make([]*Variant, len(vs))
+	for i, v := range vs {
+		items[i] = &Variant{Note: fromNote(v.Note), Preselected: v.Preselected, ProperName: v.ProperName}
+	}
+
+	return &Variants{items: items}, nil
+}
+
+// Complete suggests spellings for a partly typed word. It never returns nil on
+// success; the list is empty when there is nothing to suggest (text too short,
+// or a dictionary without completion such as live Wiktionary).
+func (a *App) Complete(text string) (*Completions, error) {
+	cs, err := a.svc.Complete(context.Background(), text)
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]*Completion, len(cs))
+	for i, c := range cs {
+		items[i] = &Completion{Lemma: c.Lemma, Gloss: c.Gloss, Text: c.Text}
+	}
+
+	return &Completions{items: items}, nil
 }
 
 // Add stores a (previewed and confirmed) note in deck and returns its id.
@@ -175,8 +198,9 @@ func (a *App) Add(deck string, note *Note) (int64, error) {
 	return int64(id), nil
 }
 
-// Scan finds the incomplete notes of deck and proposes enrichments. Fillable
-// suggestions start selected, as in the TUI.
+// Scan finds the incomplete notes of deck and proposes enrichments. A suggestion starts
+// selected only when it is fillable and unambiguous; one with several candidate
+// fillings waits for the user to pick (Suggestion.Choose) and select it.
 func (a *App) Scan(deck string) (*Scan, error) {
 	sgs, err := a.svc.ScanDeck(context.Background(), flashcard.DeckName(deck))
 	if err != nil {
@@ -185,15 +209,7 @@ func (a *App) Scan(deck string) (*Scan, error) {
 
 	items := make([]*Suggestion, len(sgs))
 	for i, sg := range sgs {
-		items[i] = &Suggestion{
-			NoteID:   int64(sg.NoteID),
-			Lemma:    sg.Lemma,
-			Preview:  sg.Preview,
-			Skipped:  sg.Skipped,
-			Reason:   sg.Reason,
-			Selected: !sg.Skipped,
-			fields:   sg.Fields,
-		}
+		items[i] = newSuggestion(sg)
 	}
 
 	return &Scan{items: items}, nil
@@ -216,12 +232,9 @@ func (a *App) Apply(scan *Scan) (*ApplyResult, error) {
 			return nil, fmt.Errorf("mobile: suggestion for %q has invalid note id %d", s.Lemma, s.NoteID)
 		}
 
-		chosen = append(chosen, deckbuilder.Suggestion{
-			NoteID:  uint64(s.NoteID),
-			Lemma:   s.Lemma,
-			Fields:  s.fields,
-			Preview: s.Preview,
-		})
+		sg := s.sg
+		sg.NoteID = uint64(s.NoteID)
+		chosen = append(chosen, sg)
 	}
 
 	updated, failed, err := a.svc.Apply(context.Background(), chosen)
@@ -286,17 +299,94 @@ func (s *Scan) Get(i int) *Suggestion {
 }
 
 // Suggestion is a proposed enrichment of one note. Skipped suggestions (lookup
-// failed, see Reason) cannot be applied.
+// failed, see Reason) cannot be applied. A note with several candidate fillings
+// (homographs) has ChoiceCount > 1: Choose switches the active one, which Front
+// and Preview mirror and Apply writes.
 type Suggestion struct {
 	NoteID   int64
 	Lemma    string
+	Front    string
 	Preview  string
 	Skipped  bool
 	Reason   string
-	Selected bool
+	Selected bool // starts true only when !Skipped and there is exactly one choice
 
-	fields map[string]string // not bindable; kept for Apply
+	sg deckbuilder.Suggestion // not bindable; the active choice is kept for Apply
 }
+
+func newSuggestion(sg deckbuilder.Suggestion) *Suggestion {
+	return &Suggestion{
+		NoteID:   int64(sg.NoteID),
+		Lemma:    sg.Lemma,
+		Front:    sg.Front,
+		Preview:  sg.Preview,
+		Skipped:  sg.Skipped,
+		Reason:   sg.Reason,
+		Selected: !sg.Skipped && len(sg.Choices) == 1,
+		sg:       sg,
+	}
+}
+
+// ChoiceCount is the number of candidate fillings; 0 when the suggestion is
+// skipped.
+func (s *Suggestion) ChoiceCount() int { return len(s.sg.Choices) }
+
+// Chosen is the index of the active choice.
+func (s *Suggestion) Chosen() int { return s.sg.Chosen }
+
+// Choose makes choice i active (wrapping around) and updates Front and Preview.
+func (s *Suggestion) Choose(i int) {
+	s.sg = s.sg.Choose(i)
+	s.Front = s.sg.Front
+	s.Preview = s.sg.Preview
+}
+
+// Variants is the read-only list of cards a looked-up word can produce.
+type Variants struct {
+	items []*Variant
+}
+
+// Len returns the number of variants.
+func (v *Variants) Len() int { return len(v.items) }
+
+// Get returns variant i, or nil when i is out of range.
+func (v *Variants) Get(i int) *Variant {
+	if i < 0 || i >= len(v.items) {
+		return nil
+	}
+
+	return v.items[i]
+}
+
+// Variant is one candidate card. Preselected variants are the ones the UI should
+// tick by default; ProperName marks a name rather than a common word.
+type Variant struct {
+	Note        *Note
+	Preselected bool
+	ProperName  bool
+}
+
+// Completions is the read-only list of typing suggestions.
+type Completions struct {
+	items []*Completion
+}
+
+// Len returns the number of completions.
+func (c *Completions) Len() int { return len(c.items) }
+
+// Get returns completion i, or nil when i is out of range.
+func (c *Completions) Get(i int) *Completion {
+	if i < 0 || i >= len(c.items) {
+		return nil
+	}
+
+	return c.items[i]
+}
+
+// Completion is one suggested spelling with a short gloss. Lemma and Gloss are
+// displayed; Text is what the word field becomes when the row is picked (the
+// typed article or "sich", then the lemma).
+type Completion struct{ Lemma, Gloss, Text string }
 
 // ApplyResult summarizes App.Apply. Failed counts selected suggestions whose
 // update AnkiDroid rejected.

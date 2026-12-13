@@ -51,10 +51,12 @@ func newTestClient(t *testing.T, fixture string) *Client {
 func TestLookupNoun(t *testing.T) {
 	c := newTestClient(t, "noun_haus.json")
 
-	got, err := c.Lookup(context.Background(), "Haus")
+	words, err := c.Lookup(context.Background(), "Haus")
 	if err != nil {
 		t.Fatalf("Lookup: %v", err)
 	}
+
+	got := &words[0]
 
 	if got.PartOfSpeech != lexicon.Noun {
 		t.Errorf("PartOfSpeech = %v, want Noun", got.PartOfSpeech)
@@ -80,10 +82,12 @@ func TestLookupNoun(t *testing.T) {
 func TestLookupVerb(t *testing.T) {
 	c := newTestClient(t, "verb_lernen.json")
 
-	got, err := c.Lookup(context.Background(), "lernen")
+	words, err := c.Lookup(context.Background(), "lernen")
 	if err != nil {
 		t.Fatalf("Lookup: %v", err)
 	}
+
+	got := &words[0]
 
 	if got.PartOfSpeech != lexicon.Verb {
 		t.Errorf("PartOfSpeech = %v, want Verb", got.PartOfSpeech)
@@ -109,10 +113,12 @@ func TestLookupVerb(t *testing.T) {
 func TestLookupReflexiveLemma(t *testing.T) {
 	c := newTestClient(t, "verb_lernen.json")
 
-	got, err := c.Lookup(context.Background(), "sich waschen")
+	words, err := c.Lookup(context.Background(), "sich waschen")
 	if err != nil {
 		t.Fatalf("Lookup: %v", err)
 	}
+
+	got := &words[0]
 
 	if !got.Reflexive {
 		t.Errorf("Reflexive = false, want true for lemma containing 'sich'")
@@ -122,10 +128,12 @@ func TestLookupReflexiveLemma(t *testing.T) {
 func TestLookupAdjective(t *testing.T) {
 	c := newTestClient(t, "adjective_schoen.json")
 
-	got, err := c.Lookup(context.Background(), "schön")
+	words, err := c.Lookup(context.Background(), "schön")
 	if err != nil {
 		t.Fatalf("Lookup: %v", err)
 	}
+
+	got := &words[0]
 
 	if got.PartOfSpeech != lexicon.Adjective {
 		t.Errorf("PartOfSpeech = %v, want Adjective", got.PartOfSpeech)

@@ -26,7 +26,7 @@ import (
 )
 
 // Defaults wire the user's usual setup so the TUI runs with no flags: the
-// DEUTSCH deck, its "Простая" note type, and the offline kaikki dump produced by
+// DEUTSCH deck, its "Простая" note type, and the offline dictionary produced by
 // cmd/wikt-import. Any can be overridden by the matching flag.
 const (
 	defaultDeck  = "DEUTSCH"
@@ -35,14 +35,14 @@ const (
 
 // defaultDictPath is a var, not a const, so packaged builds can bake in the
 // installed location via -ldflags "-X main.defaultDictPath=..." (the Arch
-// package points it at /usr/share/anki-deutsch/de-compact.jsonl).
-var defaultDictPath = "data/de-compact.jsonl"
+// package points it at /usr/share/anki-deutsch/de-compact.sqlite).
+var defaultDictPath = "data/de-compact.sqlite"
 
 func main() {
 	ankiURL := flag.String("anki", "http://localhost:8765", "AnkiConnect base URL")
 	deck := flag.String("deck", defaultDeck, "target deck (skips the deck picker when set)")
 	model := flag.String("model", defaultModel, "Anki note type for new cards")
-	dictPath := flag.String("dict", defaultDictPath, "offline kaikki dump (compact JSONL from wikt-import); falls back to the live Wiktionary API when the file is absent")
+	dictPath := flag.String("dict", defaultDictPath, "offline dictionary (SQLite from wikt-import); falls back to the live Wiktionary API when the file is absent")
 
 	flag.Parse()
 
@@ -76,7 +76,7 @@ func newDictionary(log *slog.Logger, dictPath string) (usecase.Dictionary, error
 	}
 
 	if _, err := os.Stat(dictPath); err != nil {
-		fmt.Fprintf(os.Stderr, "offline dump %s not found — using live Wiktionary API (run cmd/wikt-import to enable offline)\n", dictPath)
+		fmt.Fprintf(os.Stderr, "offline dictionary %s not found — using live Wiktionary API (run `task dict` to enable offline)\n", dictPath)
 		return wiktionary.NewClient(log), nil
 	}
 
@@ -85,7 +85,7 @@ func newDictionary(log *slog.Logger, dictPath string) (usecase.Dictionary, error
 		return nil, err
 	}
 
-	log.Info("loaded offline dictionary", "lemmas", c.Len(), "path", dictPath)
+	log.Info("loaded offline dictionary", "entries", c.Len(), "path", dictPath)
 
 	return c, nil
 }

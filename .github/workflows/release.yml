@@ -91,7 +91,9 @@ jobs:
             cp "$apk" "dist/anki-deutsch-$VERSION_NAME-$abi.apk"
           done
           # App 0.1.0 fetches the dictionary from the *latest* release, so
-          # keep a copy on every release; newer apps use the dictionary-v1 tag.
+          # keep a copy (schema 1, from dictionary-v1) on every release. Later
+          # 0.1.x apps read the dictionary-v1 tag; this version reads
+          # dictionary-v2.
           gh release download dictionary-v1 -p de-compact.sqlite.gz -D dist ||
             echo "::warning::dictionary-v1 has no de-compact.sqlite.gz to copy"
           gh release create "$GITHUB_REF_NAME" dist/* \

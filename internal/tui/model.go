@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 	zone "github.com/lrstanley/bubblezone"
 
 	"anki/internal/deckbuilder"
@@ -31,6 +30,7 @@ const (
 	stateModePick                  // 2. choose add vs. scan
 	stateAddInput                  // 3a. type a word
 	stateAddLoading                // 3b. PreviewWord (lookup) in flight
+	stateAddVariants               // 3b'. several variants: pick the ones to add
 	stateAddPreview                // 3c. show the card, await confirm
 	stateAddEdit                   // 3c'. edit the card's Front/Back before adding
 	stateAddSaving                 // 3d. AddNote in flight
@@ -82,11 +82,24 @@ type Model struct {
 	input    textinput.Model
 	spinner  spinner.Model
 
+	// completions of the typed word, shown under the input; compHighlight is
+	// the highlighted row or noHighlight.
+	completions   []deckbuilder.Completion
+	compHighlight int
+
 	// add preview/result
 	previewNote flashcard.Note
 	lastLemma   string // last word submitted for lookup, kept to refill the input
 	lastID      uint64
 	lastErr     error
+
+	// add variants: the looked-up word's variants, which are checked, the row
+	// under the cursor, and the results of the last multi-variant add (nil
+	// after a single-card add).
+	variants       []deckbuilder.Variant
+	variantChecked []bool
+	variantCursor  int
+	batch          []addResult
 
 	// add edit: Front is a single line, Back is multi-line. editFocus is 0 for
 	// the Front field, 1 for the Back field. manualEdit is true when the editor
@@ -96,14 +109,20 @@ type Model struct {
 	editBack   textarea.Model
 	editFocus  int
 	manualEdit bool
+	// variantEdit is true when the editor edits the variant under the cursor,
+	// so save and esc return to the variants screen.
+	variantEdit bool
 
 	// scan/apply
 	suggestions []deckbuilder.Suggestion
 	cursor      int
 	scanOffset  int // first visible suggestion row
 	selected    map[int]bool
-	updated     int
-	skipped     int
+	// scan summary: updated notes, updates Anki rejected, and rows left
+	// unfilled for want of a card (skipped plus unchecked ambiguous ones)
+	updated int
+	failed  int
+	skipped int
 }
 
 // New builds the UI. When defaultDeck is non-empty the deck picker is skipped and
@@ -152,16 +171,17 @@ func New(svc usecase.Service, defaultDeck string) *Model {
 	modeList.Styles.Title = st.Title
 
 	m := &Model{
-		svc:       svc,
-		styles:    st,
-		zones:     zones,
-		input:     ti,
-		spinner:   sp,
-		deckList:  deckList,
-		modeList:  modeList,
-		editFront: editFront,
-		editBack:  editBack,
-		selected:  map[int]bool{},
+		svc:           svc,
+		styles:        st,
+		zones:         zones,
+		input:         ti,
+		spinner:       sp,
+		deckList:      deckList,
+		modeList:      modeList,
+		compHighlight: noHighlight,
+		editFront:     editFront,
+		editBack:      editBack,
+		selected:      map[int]bool{},
 	}
 
 	if defaultDeck != "" {
@@ -208,25 +228,44 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		return m, nil
 
+	case completeMsg:
+		m.applyCompletions(msg)
+		return m, nil
+
 	case previewDoneMsg:
-		m.previewNote = msg.note
 		m.lastErr = nil
+
+		if len(msg.variants) > 1 {
+			m.showVariants(msg.variants)
+			return m, nil
+		}
+
+		m.previewNote = msg.variants[0].Note
 		m.state = stateAddPreview
 
 		return m, nil
 	case addDoneMsg:
 		m.lastID = msg.id
 		m.lastErr = nil
+		m.batch = nil
 		m.state = stateAddResult
 
 		return m, nil
 	case addErrMsg:
 		m.lastErr = msg.err
+		m.batch = nil
+		m.state = stateAddResult
+
+		return m, nil
+	case addBatchDoneMsg:
+		m.lastErr = nil
+		m.batch = msg.results
 		m.state = stateAddResult
 
 		return m, nil
 	case lookupErrMsg:
 		m.lastErr = msg.err
+		m.batch = nil
 		m.state = stateAddResult
 
 		return m, nil
@@ -242,7 +281,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case applyDoneMsg:
 		m.updated = msg.updated
-		m.skipped = msg.skipped
+		m.failed = msg.failed
+		m.skipped = m.notFilled()
 		m.lastErr = nil
 		m.state = stateScanSummary
 
@@ -277,6 +317,7 @@ func (m *Model) startMode(title string) (tea.Model, tea.Cmd) {
 	case modeAddTitle:
 		m.state = stateAddInput
 		m.input.Reset()
+		m.clearCompletions()
 
 		return m, m.input.Focus()
 	case modeScanTitle:
@@ -288,26 +329,37 @@ func (m *Model) startMode(title string) (tea.Model, tea.Cmd) {
 }
 
 // returnToInput goes back to the word-input screen. When prefill is true the last
-// submitted word is restored (cursor at the end) so it can be edited; otherwise
-// the field is cleared for a fresh word.
+// submitted word is restored (cursor at the end) so it can be edited, and its
+// completions are requested; otherwise the field is cleared for a fresh word.
 func (m *Model) returnToInput(prefill bool) (tea.Model, tea.Cmd) {
 	m.state = stateAddInput
+	m.clearCompletions()
 
 	if prefill && m.lastLemma != "" {
 		m.input.SetValue(m.lastLemma)
 		m.input.CursorEnd()
-	} else {
-		m.input.Reset()
+
+		return m, tea.Batch(m.input.Focus(), m.inputChanged())
 	}
+
+	m.input.Reset()
 
 	return m, m.input.Focus()
 }
 
-// enterEdit seeds the edit fields from the current preview and opens the editor
-// with the Front field focused.
+// enterEdit seeds the edit fields from the current preview, or from the variant
+// under the cursor on the variants screen, and opens the editor with the Front
+// field focused.
 func (m *Model) enterEdit() (tea.Model, tea.Cmd) {
-	m.editFront.SetValue(m.previewNote.Front)
-	m.editBack.SetValue(m.previewNote.Back)
+	note := m.previewNote
+
+	m.variantEdit = m.state == stateAddVariants
+	if m.variantEdit {
+		note = m.variants[m.variantCursor].Note
+	}
+
+	m.editFront.SetValue(note.Front)
+	m.editBack.SetValue(note.Back)
 	m.editFocus = 0
 	m.manualEdit = false
 	m.state = stateAddEdit
@@ -330,6 +382,7 @@ func (m *Model) enterManualEdit(lemma string) (tea.Model, tea.Cmd) {
 	m.editBack.SetValue("")
 	m.editFocus = 1 // focus the Back field — the Front is already the word
 	m.manualEdit = true
+	m.variantEdit = false
 	m.state = stateAddEdit
 
 	return m, m.focusEditField()
@@ -371,13 +424,14 @@ func (m *Model) setDecks(decks []flashcard.DeckName) {
 	m.state = stateDeckPick
 }
 
-// setSuggestions loads the review screen, preselecting every fillable suggestion.
+// setSuggestions loads the review screen, preselecting every fillable suggestion
+// that has a single variant; an ambiguous one waits for the user's choice.
 func (m *Model) setSuggestions(suggestions []deckbuilder.Suggestion) {
 	m.suggestions = suggestions
 
 	m.selected = make(map[int]bool, len(suggestions))
 	for i, s := range suggestions {
-		if !s.Skipped {
+		if !s.Skipped && !s.Ambiguous() {
 			m.selected[i] = true
 		}
 	}
@@ -409,6 +463,7 @@ func (m *Model) setSize(w, h int) {
 	}
 
 	m.clampScanOffset()
+	m.clampHighlight()
 
 	if h > 0 {
 		footer := lipgloss.Height(m.renderButtons(editButtons()))
@@ -458,6 +513,8 @@ func (m *Model) render() string {
 	case stateAddLoading:
 		return m.styles.Title.Render(" Looking up ") + "\n\n" +
 			m.spinner.View() + " " + m.styles.Faint.Render("searching the dictionary…")
+	case stateAddVariants:
+		return m.viewAddVariants()
 	case stateAddPreview:
 		return m.viewAddPreview()
 	case stateAddEdit:
@@ -497,7 +554,9 @@ func (m *Model) viewAddInput() string {
 	b.WriteString(m.styles.Faint.Render("deck: " + string(m.deck)))
 	b.WriteString("\n\n")
 	b.WriteString(m.styles.ActiveInput.Render(m.input.View()))
-	b.WriteString("\n\n")
+	b.WriteString("\n")
+	b.WriteString(m.viewCompletions())
+	b.WriteString("\n")
 	b.WriteString(m.renderButtons(m.buttons()))
 
 	return b.String()
@@ -576,9 +635,12 @@ func (m *Model) viewAddResult() string {
 	b.WriteString(m.styles.Title.Render(" Result "))
 	b.WriteString("\n\n")
 
-	if m.lastErr != nil {
+	switch {
+	case m.lastErr != nil:
 		b.WriteString(m.styles.Err.Render("✗ " + m.lastErr.Error()))
-	} else {
+	case m.batch != nil:
+		b.WriteString(m.viewBatchResult())
+	default:
 		b.WriteString(m.styles.OK.Render(fmt.Sprintf("✓ added note %d", m.lastID)))
 	}
 
@@ -630,13 +692,14 @@ func (m *Model) viewScanList() string {
 
 		detail = flattenReplacer.Replace(detail)
 
-		row := fmt.Sprintf("%s%s %s  %s", cursor, box, line, detail)
-		if m.width > 0 {
-			row = ansi.Truncate(row, m.width, "…")
-			row = lipgloss.NewStyle().Width(m.width).Render(row)
+		if !s.Skipped && s.Ambiguous() {
+			// Show which variant is active, so the choice is visible.
+			detail = m.styles.Warn.Render(fmt.Sprintf("? %d/%d", s.Chosen+1, len(s.Choices))) + " " +
+				m.styles.Gender(firstArticle(s.Front)).Render(s.Front) + "  " + detail
 		}
 
-		b.WriteString(m.zones.Mark(zoneScanRow+strconv.Itoa(i), row))
+		row := fmt.Sprintf("%s%s %s  %s", cursor, box, line, detail)
+		b.WriteString(m.zones.Mark(zoneScanRow+strconv.Itoa(i), m.fitRow(row)))
 		b.WriteString("\n")
 	}
 
@@ -655,6 +718,15 @@ func (m *Model) viewScanSummary() string {
 		b.WriteString(m.styles.Err.Render("✗ " + m.lastErr.Error()))
 	} else {
 		b.WriteString(m.styles.OK.Render(fmt.Sprintf("✓ updated %d", m.updated)))
+		b.WriteString("   ")
+
+		failed := fmt.Sprintf("failed %d", m.failed)
+		if m.failed > 0 {
+			b.WriteString(m.styles.Err.Render(failed))
+		} else {
+			b.WriteString(m.styles.Faint.Render(failed))
+		}
+
 		b.WriteString("   ")
 		b.WriteString(m.styles.Warn.Render(fmt.Sprintf("skipped %d", m.skipped)))
 	}

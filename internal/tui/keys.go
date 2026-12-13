@@ -39,6 +39,17 @@ func (m *Model) keyAction(msg tea.KeyMsg) (action, bool) {
 		case "esc":
 			return actBack, true
 		}
+	case stateAddVariants:
+		switch key {
+		case "enter":
+			return actAdd, true
+		case " ":
+			return actToggle, true
+		case "e":
+			return actEdit, true
+		case "esc":
+			return actBack, true
+		}
 	case stateAddPreview:
 		switch key {
 		case "enter", "y":
@@ -58,6 +69,8 @@ func (m *Model) keyAction(msg tea.KeyMsg) (action, bool) {
 			return actToggle, true
 		case "a":
 			return actApply, true
+		case "v":
+			return actVariant, true
 		case "esc":
 			return actBack, true
 		}
@@ -104,7 +117,14 @@ func (m *Model) forwardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case stateModePick:
 		m.modeList, cmd = m.modeList.Update(msg)
 	case stateAddInput:
-		m.input, cmd = m.input.Update(msg)
+		return m.forwardInputKey(msg)
+	case stateAddVariants:
+		switch msg.String() {
+		case "up", "k":
+			m.moveVariantCursor(-1)
+		case "down", "j":
+			m.moveVariantCursor(1)
+		}
 	case stateAddEdit:
 		if m.editFocus == 0 {
 			m.editFront, cmd = m.editFront.Update(msg)
@@ -119,6 +139,31 @@ func (m *Model) forwardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.moveScanCursor(1)
 		}
 	default:
+	}
+
+	return m, cmd
+}
+
+// forwardInputKey handles a key on the word input: up/down move the completion
+// highlight, anything else is typed into the field, and a change of the text
+// requests new completions.
+func (m *Model) forwardInputKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "down":
+		m.moveHighlight(1)
+		return m, nil
+	case "up":
+		m.moveHighlight(-1)
+		return m, nil
+	}
+
+	before := m.input.Value()
+
+	var cmd tea.Cmd
+
+	m.input, cmd = m.input.Update(msg)
+	if m.input.Value() != before {
+		cmd = tea.Batch(cmd, m.inputChanged())
 	}
 
 	return m, cmd

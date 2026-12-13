@@ -7,7 +7,7 @@
 #
 # It compiles cmd/anki into bin\anki.exe and creates an "Anki Deck Builder"
 # shortcut on your Desktop. The shortcut's working directory is this repo, so the
-# offline dictionary at data\de-compact.jsonl resolves at runtime. Double-click
+# offline dictionary at data\de-compact.sqlite resolves at runtime. Double-click
 # the shortcut to open the TUI in a console window.
 
 [CmdletBinding()]
@@ -45,7 +45,7 @@ $LnkPath = Join-Path $Desktop "$ShortcutName.lnk"
 $WScript = New-Object -ComObject WScript.Shell
 $Shortcut = $WScript.CreateShortcut($LnkPath)
 $Shortcut.TargetPath = $Exe
-$Shortcut.WorkingDirectory = $Repo          # so data\de-compact.jsonl is found
+$Shortcut.WorkingDirectory = $Repo          # so data\de-compact.sqlite is found
 $Shortcut.Description = "German word -> Anki deck builder (AnkiConnect)"
 $Shortcut.IconLocation = "$Exe,0"
 $Shortcut.Save()

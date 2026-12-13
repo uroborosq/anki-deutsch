@@ -26,6 +26,7 @@ var (
 	btnQuit   = button{id: "quit", label: "Quit", key: "q", act: actQuit}
 	btnBack   = button{id: "back", label: "Back", key: "esc", act: actBack}
 	btnCancel = button{id: "cancel", label: "Cancel", key: "esc", act: actBack}
+	btnEdit   = button{id: "edit", label: "Edit", key: "e", act: actEdit}
 )
 
 // buttons returns the footer buttons of the current screen. It is the single
@@ -43,16 +44,13 @@ func (m *Model) buttons() []button {
 
 		return append(bs, btnQuit)
 	case stateAddInput:
-		return []button{
-			{id: "lookup", label: "Lookup", key: "⏎", act: actLookup},
-			{id: "manual", label: "Manual", key: "^e", act: actManual},
-			{id: "clear", label: "Clear", key: "^u", act: actClear},
-			btnBack,
-		}
+		return inputButtons()
+	case stateAddVariants:
+		return []button{m.addButtonVariants(), btnEdit, btnCancel}
 	case stateAddPreview:
 		return []button{
 			{id: "add", label: "Add", key: "⏎", act: actAdd},
-			{id: "edit", label: "Edit", key: "e", act: actEdit},
+			btnEdit,
 			btnCancel,
 		}
 	case stateAddEdit:
@@ -60,13 +58,28 @@ func (m *Model) buttons() []button {
 	case stateAddResult:
 		return []button{{id: "next", label: "Next word", act: actNextWord}}
 	case stateScanList:
-		return append(pageButtons(len(m.suggestions) > m.scanWindow()), m.applyButton(), btnBack)
+		bs := append(pageButtons(len(m.suggestions) > m.scanWindow()), m.applyButton())
+		if len(m.suggestions) > 0 && m.suggestions[m.cursor].Ambiguous() {
+			bs = append(bs, btnVariant)
+		}
+
+		return append(bs, btnBack)
 	case stateScanSummary:
 		return []button{{id: "menu", label: "Menu", act: actMenu}}
 	case stateAddLoading, stateAddSaving, stateScanLoading, stateApplyLoading:
 	}
 
 	return nil
+}
+
+// inputButtons are the word input's buttons.
+func inputButtons() []button {
+	return []button{
+		{id: "lookup", label: "Lookup", key: "⏎", act: actLookup},
+		{id: "manual", label: "Manual", key: "^e", act: actManual},
+		{id: "clear", label: "Clear", key: "^u", act: actClear},
+		btnBack,
+	}
 }
 
 // editButtons are the editor's Save and Cancel buttons.

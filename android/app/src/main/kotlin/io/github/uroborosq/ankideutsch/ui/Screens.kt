@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.uroborosq.ankideutsch.core.Card as NoteCard
+import io.github.uroborosq.ankideutsch.core.Completion
 
 /** Renders [screen]; every user action goes to [actions]. */
 @Composable
@@ -62,6 +63,7 @@ fun AppScreen(screen: Screen, dict: DictStatus, actions: MainViewModel) {
         is Screen.Mode -> ModeScreen(screen, dict, actions)
         is Screen.Input -> InputScreen(screen, actions)
         is Screen.Preview -> PreviewScreen(screen, actions)
+        is Screen.Variants -> VariantsScreen(screen, actions)
         is Screen.Editor -> EditorScreen(screen, actions)
         is Screen.ScanList -> ScanListScreen(screen, actions)
         is Screen.ScanDone -> ScanDoneScreen(screen, actions)
@@ -194,7 +196,7 @@ private fun InputScreen(screen: Screen.Input, actions: MainViewModel) {
     ) {
         OutlinedTextField(
             value = screen.word,
-            onValueChange = actions::setWord,
+            onValueChange = actions::onWordChange,
             label = { Text("German word") },
             singleLine = true,
             // Read-only rather than disabled while a lookup runs: a disabled
@@ -209,6 +211,14 @@ private fun InputScreen(screen: Screen.Input, actions: MainViewModel) {
             keyboardActions = KeyboardActions(onSearch = { actions.lookup() }),
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
         )
+        if (screen.completions.isNotEmpty()) {
+            // Scrolls rather than pushing the notice off screen when the keyboard is up.
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                screen.completions.forEach { completion ->
+                    CompletionRow(completion, enabled = !screen.busy) { actions.onCompletionPick(completion) }
+                }
+            }
+        }
         Spacer(Modifier.height(12.dp))
         if (screen.busy) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -223,6 +233,30 @@ private fun InputScreen(screen: Screen.Input, actions: MainViewModel) {
             )
         }
     }
+}
+
+/** A typing suggestion under the word input: the spelling and a short translation. */
+@Composable
+private fun CompletionRow(completion: Completion, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(completion.lemma, style = MaterialTheme.typography.titleMedium)
+        Text(
+            completion.gloss,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
+    HorizontalDivider()
 }
 
 @Composable
@@ -256,6 +290,57 @@ private fun PreviewScreen(screen: Screen.Preview, actions: MainViewModel) {
         CardView(screen.card)
         if (screen.busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
+        }
+    }
+}
+
+@Composable
+private fun VariantsScreen(screen: Screen.Variants, actions: MainViewModel) {
+    Page(
+        title = "${screen.word.trim()} — ${screen.variants.size} variants",
+        subtitle = screen.deck,
+        buttons = {
+            Button(onClick = actions::add, enabled = !screen.busy && screen.selected.isNotEmpty()) {
+                Text("Add (${screen.selected.size})")
+            }
+            OutlinedButton(onClick = { actions.back() }, enabled = !screen.busy) { Text("Cancel") }
+        },
+    ) {
+        if (screen.busy) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 8.dp))
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            itemsIndexed(screen.variants) { index, variant ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !screen.busy) { actions.toggle(index) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = index in screen.selected,
+                        onCheckedChange = { actions.toggle(index) },
+                        enabled = !screen.busy,
+                    )
+                    Column(Modifier.weight(1f)) {
+                        // A proper name is marked as in the TUI: "Liebe (name)".
+                        Text(
+                            if (variant.properName) "${variant.card.front} (name)" else variant.card.front,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            variant.card.back.ifEmpty { "(empty)" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(onClick = { actions.editVariant(index) }, enabled = !screen.busy) { Text("Edit") }
+                }
+                HorizontalDivider()
+            }
         }
     }
 }
@@ -328,6 +413,14 @@ private fun ScanListScreen(screen: Screen.ScanList, actions: MainViewModel) {
                     )
                     Column(Modifier.weight(1f)) {
                         Text(item.lemma, style = MaterialTheme.typography.titleMedium)
+                        if (item.ambiguous) {
+                            // Which choice is active, so it is visible what Apply writes.
+                            Text(
+                                "${item.choice + 1}/${item.choiceCount}  ${item.front}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
                         Text(
                             if (item.skipped) item.reason.ifEmpty { "skipped" } else item.preview,
                             style = MaterialTheme.typography.bodyMedium,
@@ -339,6 +432,11 @@ private fun ScanListScreen(screen: Screen.ScanList, actions: MainViewModel) {
                             maxLines = 4,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                    if (item.ambiguous) {
+                        TextButton(onClick = { actions.onNextChoice(index) }, enabled = !screen.busy) {
+                            Text("Variant")
+                        }
                     }
                 }
                 HorizontalDivider()
@@ -362,7 +460,7 @@ private fun ScanDoneScreen(screen: Screen.ScanDone, actions: MainViewModel) {
                 "Failed: ${screen.failed}",
                 color = if (screen.failed > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
-            Text("Skipped (not found): ${screen.skipped}")
+            Text("Skipped (not found or not chosen): ${screen.skipped}")
         }
     }
 }

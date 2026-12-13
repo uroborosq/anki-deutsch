@@ -13,9 +13,17 @@ import (
 )
 
 // Dictionary is the outbound port for looking up a German word. Implemented by
-// lexicon/wiktionary.
+// lexicon/wiktionary and lexicon/wiktextract.
 type Dictionary interface {
-	Lookup(ctx context.Context, lemma string) (*lexicon.Word, error)
+	// Lookup returns every entry spelled lemma, ignoring case, in dump order.
+	// It never returns an empty slice: no entry is lexicon.ErrNotFound.
+	Lookup(ctx context.Context, lemma string) ([]lexicon.Word, error)
+}
+
+// Completer is an optional capability of a Dictionary: suggestions for a
+// partly typed word.
+type Completer interface {
+	Complete(ctx context.Context, text string, limit int) ([]lexicon.Match, error)
 }
 
 // Cards is the outbound port for the Anki card store. Implemented by
@@ -30,13 +38,14 @@ type Cards interface {
 // Service is the inbound port driven by the UI. The concrete implementation is
 // the private service struct; the TUI depends on this interface only.
 type Service interface {
-	// PreviewWord looks up a word and builds the Note that would be added,
-	// without writing to Anki, so the UI can show it for confirmation.
-	PreviewWord(ctx context.Context, lemma string) (flashcard.Note, error)
+	// PreviewWord looks up a word and builds the variants (one per distinct
+	// entry) that would be added, without writing to Anki, so the UI can show
+	// them for confirmation.
+	PreviewWord(ctx context.Context, lemma string) ([]deckbuilder.Variant, error)
 	// AddNote stores an already-built (and user-confirmed) Note in the deck.
 	AddNote(ctx context.Context, deck flashcard.DeckName, note flashcard.Note) (uint64, error)
-	// AddWord previews and adds a word in one step (PreviewWord + AddNote).
-	AddWord(ctx context.Context, deck flashcard.DeckName, lemma string) (uint64, error)
+	// Complete suggests spellings for a partly typed word.
+	Complete(ctx context.Context, text string) ([]deckbuilder.Completion, error)
 	ScanDeck(ctx context.Context, deck flashcard.DeckName) ([]deckbuilder.Suggestion, error)
 	Apply(ctx context.Context, suggestions []deckbuilder.Suggestion) (updated, skipped int, err error)
 	Decks(ctx context.Context) ([]flashcard.DeckName, error)

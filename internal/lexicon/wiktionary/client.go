@@ -92,15 +92,13 @@ type apiRevisn struct {
 
 // Lookup queries Wiktionary for lemma and parses the result. It returns
 // lexicon.ErrNotFound when the page is missing.
-func (c *Client) Lookup(ctx context.Context, lemma string) (*lexicon.Word, error) {
+func (c *Client) Lookup(ctx context.Context, lemma string) ([]lexicon.Word, error) {
 	wikitext, err := c.fetch(ctx, lemma)
 	if err != nil {
 		return nil, err
 	}
 
-	word := parse(lemma, wikitext)
-
-	return word, nil
+	return []lexicon.Word{*parse(lemma, wikitext)}, nil
 }
 
 // fetch retrieves the raw wikitext for lemma, or ErrNotFound if absent.

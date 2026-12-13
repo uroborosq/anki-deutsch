@@ -83,15 +83,15 @@ func (b *memBridge) UpdateField(noteID int64, field, value string) error {
 
 // dict knows only "Haus" (neuter noun).
 var dict = usecasetest.FakeDictionary{
-	LookupFunc: func(_ context.Context, lemma string) (*lexicon.Word, error) {
+	LookupFunc: func(_ context.Context, lemma string) ([]lexicon.Word, error) {
 		if lemma != "Haus" {
 			return nil, lexicon.ErrNotFound
 		}
 
-		return &lexicon.Word{
+		return []lexicon.Word{{
 			Lemma: "Haus", PartOfSpeech: lexicon.Noun, Gender: lexicon.Neuter,
 			Plural: "Häuser", Russian: []string{"дом"},
-		}, nil
+		}}, nil
 	},
 }
 
@@ -135,9 +135,9 @@ func TestNewAppPicksDictionary(t *testing.T) {
 		t.Fatal("present dump: want offline dictionary")
 	}
 
-	n, err := app.Preview("Haus")
-	if err != nil || n == nil {
-		t.Fatalf("Preview from offline dump = %v, %v", n, err)
+	vs, err := app.Preview("Haus")
+	if err != nil || vs == nil || vs.Len() != 1 {
+		t.Fatalf("Preview from offline dump = %v, %v", vs, err)
 	}
 }
 
@@ -202,8 +202,8 @@ func TestCloseReleasesTheDictionary(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	if n, err := app.Preview("Haus"); err == nil {
-		t.Fatalf("Preview after Close = %v, want an error: the dictionary is still open", n)
+	if vs, err := app.Preview("Haus"); err == nil {
+		t.Fatalf("Preview after Close = %v, want an error: the dictionary is still open", vs)
 	}
 
 	if err := app.Close(); err != nil {
@@ -248,10 +248,12 @@ func TestPreviewAndAdd(t *testing.T) {
 	bridge := newMemBridge()
 	app := wire(dict, bridge, true)
 
-	n, err := app.Preview("das Haus")
-	if err != nil {
-		t.Fatalf("Preview: %v", err)
+	vs, err := app.Preview("das Haus")
+	if err != nil || vs == nil {
+		t.Fatalf("Preview: %v, %v", vs, err)
 	}
+
+	n := vs.Get(0).Note
 
 	if n == nil || !strings.Contains(n.Front, "Haus") || n.Back == "" {
 		t.Fatalf("Preview = %+v, want a filled card for Haus", n)
@@ -269,12 +271,12 @@ func TestPreviewAndAdd(t *testing.T) {
 	}
 }
 
-func TestPreviewNotFoundIsNil(t *testing.T) {
+func TestPreviewNotFound(t *testing.T) {
 	app := wire(dict, newMemBridge(), true)
 
-	n, err := app.Preview("Quatschwort")
-	if err != nil || n != nil {
-		t.Fatalf("Preview(unknown) = %v, %v; want nil, nil", n, err)
+	vs, err := app.Preview("Quatschwort")
+	if err != nil || vs != nil {
+		t.Fatalf("Preview(unknown) = %v, %v; want nil, nil", vs, err)
 	}
 }
 
@@ -386,5 +388,151 @@ func TestApplyNilScan(t *testing.T) {
 
 	if _, err := app.Apply(nil); err == nil {
 		t.Fatal("Apply(nil): want error")
+	}
+}
+
+var seeDict = usecasetest.FakeDictionary{
+	LookupFunc: func(_ context.Context, lemma string) ([]lexicon.Word, error) {
+		if lemma != "See" {
+			return nil, lexicon.ErrNotFound
+		}
+
+		return []lexicon.Word{
+			{Lemma: "See", PartOfSpeech: lexicon.Noun, Gender: lexicon.Masculine, Russian: []string{"озеро"}},
+			{Lemma: "See", PartOfSpeech: lexicon.Noun, Gender: lexicon.Feminine, Russian: []string{"море"}},
+		}, nil
+	},
+}
+
+func TestPreviewVariants(t *testing.T) {
+	app := wire(seeDict, newMemBridge(), true)
+
+	vs, err := app.Preview("See")
+	if err != nil || vs == nil {
+		t.Fatalf("Preview: %v, %v", vs, err)
+	}
+
+	if vs.Len() != 2 {
+		t.Fatalf("Len = %d, want 2", vs.Len())
+	}
+
+	for i, front := range []string{"der See", "die See"} {
+		v := vs.Get(i)
+		if v.Note.Front != front || !v.Preselected {
+			t.Fatalf("variant %d = %+v (front %q), want front %q preselected", i, v, v.Note.Front, front)
+		}
+	}
+
+	if vs.Get(2) != nil || vs.Get(-1) != nil {
+		t.Fatal("out-of-range Get must return nil")
+	}
+}
+
+func TestCompleteOffline(t *testing.T) {
+	completer := usecasetest.FakeCompleter{
+		FakeDictionary: dict,
+		CompleteFunc: func(_ context.Context, _ string, _ int) ([]lexicon.Match, error) {
+			return []lexicon.Match{
+				{Lemma: "Haus", Words: []lexicon.Word{{Lemma: "Haus", Russian: []string{"дом"}}}},
+				{Lemma: "Hausaufgabe", Words: []lexicon.Word{{Lemma: "Hausaufgabe", Russian: []string{"домашнее задание"}}}},
+			}, nil
+		},
+	}
+
+	cs, err := wire(completer, newMemBridge(), true).Complete("Hau")
+	if err != nil || cs == nil || cs.Len() != 2 {
+		t.Fatalf("Complete = %v, %v; want 2 completions", cs, err)
+	}
+
+	if c := cs.Get(0); c.Lemma != "Haus" || !strings.Contains(c.Gloss, "дом") {
+		t.Fatalf("completion 0 = %+v", c)
+	}
+
+	if c := cs.Get(1); c.Lemma != "Hausaufgabe" || !strings.Contains(c.Gloss, "домашнее") {
+		t.Fatalf("completion 1 = %+v", c)
+	}
+
+	if cs.Get(2) != nil {
+		t.Fatal("out-of-range Get must return nil")
+	}
+
+	// Text keeps the typed article, so picking the row keeps narrowing by it.
+	cs, err = wire(completer, newMemBridge(), true).Complete("das Hau")
+	if err != nil || cs.Len() != 2 || cs.Get(0).Text != "das Haus" || cs.Get(0).Lemma != "Haus" {
+		t.Fatalf("Complete(das Hau) = %+v, %v; want Text das Haus", cs.Get(0), err)
+	}
+
+	cs, err = wire(dict, newMemBridge(), false).Complete("Hau")
+	if err != nil || cs == nil || cs.Len() != 0 {
+		t.Fatalf("Complete without completion support = %v, %v; want empty, no error", cs, err)
+	}
+}
+
+func scanSee(t *testing.T, bridge *memBridge) (*App, *Scan) {
+	t.Helper()
+
+	bridge.notes[1] = [2]string{"See", ""}
+	app := wire(seeDict, bridge, true)
+
+	scan, err := app.Scan("DEUTSCH")
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+
+	return app, scan
+}
+
+func TestScanChoices(t *testing.T) {
+	_, scan := scanSee(t, newMemBridge())
+
+	s := scan.Get(0)
+	if s.ChoiceCount() != 2 || s.Selected || s.Front != "der See" || s.Chosen() != 0 {
+		t.Fatalf("suggestion = %+v choices %d, want 2 choices, unselected, front der See", s, s.ChoiceCount())
+	}
+
+	first := s.Preview
+
+	s.Choose(1)
+
+	if s.Front != "die See" || s.Chosen() != 1 || s.Preview == first {
+		t.Fatalf("after Choose(1): %+v, want front die See and a different preview", s)
+	}
+
+	s.Choose(2)
+
+	if s.Chosen() != 0 || s.Front != "der See" {
+		t.Fatalf("Choose(2) = chosen %d front %q, want wrap to 0", s.Chosen(), s.Front)
+	}
+}
+
+func TestApplyChosenChoice(t *testing.T) {
+	bridge := newMemBridge()
+	app, scan := scanSee(t, bridge)
+
+	s := scan.Get(0)
+	s.Choose(1)
+	s.Selected = true
+
+	res, err := app.Apply(scan)
+	if err != nil || res.Updated != 1 {
+		t.Fatalf("Apply = %+v, %v", res, err)
+	}
+
+	if bridge.notes[1][1] != s.Preview || !strings.Contains(s.Preview, "море") {
+		t.Fatalf("stored back %q, want the second choice %q", bridge.notes[1][1], s.Preview)
+	}
+}
+
+func TestScanSingleChoiceSelected(t *testing.T) {
+	bridge := newMemBridge()
+	bridge.notes[1] = [2]string{"Haus", ""}
+
+	scan, err := wire(dict, bridge, true).Scan("DEUTSCH")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if s := scan.Get(0); !s.Selected || s.ChoiceCount() != 1 {
+		t.Fatalf("suggestion = %+v, want selected with one choice", s)
 	}
 }

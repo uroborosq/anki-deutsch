@@ -1,7 +1,8 @@
 // Package wiktextract is an offline lexicon Dictionary backed by the
 // machine-readable German Wiktionary extraction from kaikki.org (the wiktextract
 // project). Each line of the dump is one JSON entry; ParseEntry maps a relevant
-// entry to a lexicon.Word, and Client serves lookups from a loaded compact dump.
+// entry to a lexicon.Word, and Client serves lookups and typing suggestions
+// from the SQLite dictionary cmd/wikt-import builds.
 package wiktextract
 
 import (
@@ -51,6 +52,7 @@ func ParseEntry(line []byte) (*lexicon.Word, bool) {
 		PartOfSpeech: partOfSpeech(e.Pos),
 		Definitions:  e.definitions(),
 		Russian:      e.russian(),
+		ProperName:   e.Pos == "name", // surname, toponym; PartOfSpeech stays Unknown
 	}
 
 	switch w.PartOfSpeech {

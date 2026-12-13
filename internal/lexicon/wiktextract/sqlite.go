@@ -18,33 +18,73 @@ import (
 )
 
 // schemaVersion is stored in PRAGMA user_version; bump it when the table
-// layout or the JSON in words.data changes incompatibly.
-const schemaVersion = 1
+// layout or the JSON in words.data changes incompatibly. Version 1 kept one
+// entry per lemma; version 2 keeps every entry of the dump.
+const schemaVersion = 2
 
 // sqliteMagic is the header every SQLite 3 database file starts with.
 const sqliteMagic = "SQLite format 3\x00"
 
-// The dictionary is one table. data holds the JSON of a lexicon.Word (the same
-// encoding as a line of the JSONL dump). folded is the lowercased lemma,
-// computed in Go: SQLite's own lower() only folds ASCII and would miss Ä/Ö/Ü.
+// The dictionary is one table with a row per dump entry, so a spelling with
+// several words (der See, die See) has several rows. data holds the JSON of a
+// lexicon.Word. folded is the lowercased lemma, computed in Go: SQLite's own
+// lower() only folds ASCII and would miss Ä/Ö/Ü. rank is the entry's
+// usefulness as a suggestion (see entryRank). The folded index serves both
+// the case-insensitive lookup and the prefix range of completions.
 const schema = `
 CREATE TABLE words (
 	id     INTEGER PRIMARY KEY,
-	lemma  TEXT NOT NULL UNIQUE,
+	lemma  TEXT NOT NULL,
 	folded TEXT NOT NULL,
+	rank   INTEGER NOT NULL,
 	data   TEXT NOT NULL
 );
 CREATE INDEX words_folded ON words (folded, id);
 `
 
-// One query serves both the exact match and the case-insensitive fallback; an
-// exact match sorts first, then the earliest entry (the first one wins, as in
-// the in-memory client).
-const lookupQuery = `
-SELECT data FROM words
-WHERE lemma = ?1 OR folded = ?2
-ORDER BY lemma = ?1 DESC, id
-LIMIT 1`
+// lookupQuery returns every entry spelled like the query, ignoring case, in
+// dump order.
+const lookupQuery = `SELECT data FROM words WHERE folded = ? ORDER BY id`
+
+// prefixQuery lists the spellings that start with ?1, with the best rank of
+// their entries: the range [?1, ?2) of the folded index, where ?2 is ?1 with
+// its last rune incremented. A range rather than LIKE/GLOB, so % _ * in typed
+// text are plain characters. The spellings equal to ?1 come first, then the
+// completions in suggestion order: rank, length (in characters, not bytes),
+// folded spelling, spelling.
+const prefixQuery = `
+SELECT lemma, folded, MIN(rank) AS best FROM words
+WHERE folded >= ?1 AND folded < ?2
+GROUP BY lemma, folded
+ORDER BY folded <> ?1, best, length(folded), folded, lemma`
+
+// entriesQuery returns the entries of one exact spelling in dump order. The
+// folded condition is implied by the lemma; it lets the query use the index.
+const entriesQuery = `SELECT data FROM words WHERE folded = ?1 AND lemma = ?2 ORDER BY id`
+
+// spellingsQuery lists every distinct spelling with the best rank of its
+// entries, for the near-miss scan.
+const spellingsQuery = `SELECT lemma, folded, MIN(rank) FROM words GROUP BY lemma, folded`
+
+// Entry ranks: how useful an entry is as a suggestion, lower is better. A
+// spelling ranks as its best entry.
+const (
+	rankTranslated   = 0 // ordinary word with a Russian translation
+	rankUntranslated = 1 // ordinary word without one
+	rankProperName   = 2 // surname, toponym
+)
+
+// entryRank ranks a word for suggestions.
+func entryRank(w *lexicon.Word) int {
+	switch {
+	case w.ProperName:
+		return rankProperName
+	case len(w.Russian) > 0:
+		return rankTranslated
+	default:
+		return rankUntranslated
+	}
+}
 
 // SQLiteWriter builds an SQLite dictionary. The file is complete only after
 // Close.
@@ -87,7 +127,7 @@ func (w *SQLiteWriter) begin() error {
 		return err
 	}
 
-	insert, err := tx.Prepare("INSERT OR IGNORE INTO words (lemma, folded, data) VALUES (?, ?, ?)")
+	insert, err := tx.Prepare("INSERT INTO words (lemma, folded, rank, data) VALUES (?, ?, ?, ?)")
 	if err != nil {
 		_ = tx.Rollback()
 		return err
@@ -98,8 +138,8 @@ func (w *SQLiteWriter) begin() error {
 	return nil
 }
 
-// Add stores word. The first entry for a lemma wins; a word without a lemma
-// is skipped.
+// Add stores word as a new entry, also when its lemma is already stored (a
+// homograph). A word without a lemma is skipped.
 func (w *SQLiteWriter) Add(word *lexicon.Word) error {
 	if word == nil || word.Lemma == "" {
 		return nil
@@ -110,7 +150,7 @@ func (w *SQLiteWriter) Add(word *lexicon.Word) error {
 		return fmt.Errorf("wiktextract: encode %q: %w", word.Lemma, err)
 	}
 
-	if _, err := w.insert.Exec(word.Lemma, strings.ToLower(word.Lemma), string(data)); err != nil {
+	if _, err := w.insert.Exec(word.Lemma, strings.ToLower(word.Lemma), entryRank(word), string(data)); err != nil {
 		return fmt.Errorf("wiktextract: store %q: %w", word.Lemma, err)
 	}
 
@@ -133,12 +173,15 @@ func (w *SQLiteWriter) Close() error {
 	return nil
 }
 
-// sqliteStore answers lookups from an SQLite dictionary without loading it.
+// sqliteStore answers queries from an SQLite dictionary without loading it.
+// Its statements are safe for concurrent use.
 type sqliteStore struct {
-	db     *sql.DB
-	fs     *vfs.FS
-	lookup *sql.Stmt
-	count  int
+	db      *sql.DB
+	fs      *vfs.FS
+	lookup  *sql.Stmt
+	prefix  *sql.Stmt
+	entries *sql.Stmt
+	count   int
 }
 
 // openSQLite opens the dictionary read-only through the driver's fs.FS-backed
@@ -161,7 +204,12 @@ func openSQLite(path string) (*sqliteStore, error) {
 		return nil, fmt.Errorf("wiktextract: open sqlite: %w", err)
 	}
 
-	db, err := sql.Open("sqlite", sqliteDSN(filepath.Base(abs), url.Values{"vfs": {name}}))
+	// Sorts too big for the page cache (grouping every spelling, the
+	// GROUP BY/ORDER BY of a short prefix) spill into temp files, which this VFS
+	// cannot create ("disk I/O error"); keep them in memory instead.
+	params := url.Values{"vfs": {name}, "_pragma": {"temp_store(memory)"}}
+
+	db, err := sql.Open("sqlite", sqliteDSN(filepath.Base(abs), params))
 	if err != nil {
 		_ = fsys.Close()
 		return nil, fmt.Errorf("wiktextract: open sqlite: %w", err)
@@ -191,43 +239,88 @@ func (s *sqliteStore) init() error {
 		return err
 	}
 
-	lookup, err := s.db.Prepare(lookupQuery)
-	if err != nil {
-		return err
-	}
+	for _, p := range []struct {
+		stmt  **sql.Stmt
+		query string
+	}{{&s.lookup, lookupQuery}, {&s.prefix, prefixQuery}, {&s.entries, entriesQuery}} {
+		stmt, err := s.db.Prepare(p.query)
+		if err != nil {
+			return err
+		}
 
-	s.lookup = lookup
+		*p.stmt = stmt
+	}
 
 	return nil
 }
 
-func (s *sqliteStore) find(ctx context.Context, lemma string) (*lexicon.Word, error) {
-	var data string
+// find returns every entry spelled lemma, ignoring case, in dump order, or
+// lexicon.ErrNotFound.
+func (s *sqliteStore) find(ctx context.Context, lemma string) ([]lexicon.Word, error) {
+	words, err := queryWords(ctx, s.lookup, "lookup", lemma, strings.ToLower(lemma))
+	if err != nil {
+		return nil, err
+	}
 
-	err := s.lookup.QueryRowContext(ctx, lemma, strings.ToLower(lemma)).Scan(&data)
-	if errors.Is(err, sql.ErrNoRows) {
+	if len(words) == 0 {
 		return nil, lexicon.ErrNotFound
 	}
 
+	return words, nil
+}
+
+// spelling returns the entries of one exact spelling in dump order.
+func (s *sqliteStore) spelling(ctx context.Context, lemma, folded string) ([]lexicon.Word, error) {
+	return queryWords(ctx, s.entries, "complete", lemma, folded, lemma)
+}
+
+// queryWords runs a query selecting words.data and decodes the rows. op and
+// lemma only label errors.
+func queryWords(ctx context.Context, stmt *sql.Stmt, op, lemma string, args ...any) ([]lexicon.Word, error) {
+	rows, err := stmt.QueryContext(ctx, args...)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
+		return nil, queryErr(ctx, op, lemma, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var words []lexicon.Word
+
+	for rows.Next() {
+		var data string
+		if err := rows.Scan(&data); err != nil {
+			return nil, queryErr(ctx, op, lemma, err)
 		}
 
-		return nil, fmt.Errorf("wiktextract: lookup %q: %w", lemma, err)
+		var w lexicon.Word
+		if err := json.Unmarshal([]byte(data), &w); err != nil {
+			return nil, fmt.Errorf("wiktextract: decode %q: %w", lemma, err)
+		}
+
+		words = append(words, w)
 	}
 
-	var w lexicon.Word
-	if err := json.Unmarshal([]byte(data), &w); err != nil {
-		return nil, fmt.Errorf("wiktextract: decode %q: %w", lemma, err)
+	if err := rows.Err(); err != nil {
+		return nil, queryErr(ctx, op, lemma, err)
 	}
 
-	return &w, nil
+	return words, nil
+}
+
+// queryErr reports a cancelled context as itself rather than as the driver's
+// interrupt error. op names the operation ("lookup", "complete").
+func queryErr(ctx context.Context, op, text string, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+
+	return fmt.Errorf("wiktextract: %s %q: %w", op, text, err)
 }
 
 func (s *sqliteStore) close() error {
-	if s.lookup != nil {
-		_ = s.lookup.Close()
+	for _, stmt := range []*sql.Stmt{s.lookup, s.prefix, s.entries} {
+		if stmt != nil {
+			_ = stmt.Close()
+		}
 	}
 
 	err := s.db.Close()

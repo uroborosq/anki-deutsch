@@ -5,6 +5,7 @@ import ankideutsch.mobile.Bridge
 import ankideutsch.mobile.Mobile
 import ankideutsch.mobile.Note
 import ankideutsch.mobile.Scan
+import ankideutsch.mobile.Suggestion
 import io.github.uroborosq.ankideutsch.anki.AnkiDroidBridge
 
 /**
@@ -25,8 +26,25 @@ class GoCore(bridge: AnkiDroidBridge, dictPath: String) : Core {
         return List(list.len().toInt()) { list.get(it.toLong()) }
     }
 
-    override fun preview(lemma: String): Card? =
-        app.preview(lemma)?.let { Card(front = it.front, back = it.back, tags = it.tags) }
+    override fun preview(lemma: String): List<Variant> {
+        val variants = app.preview(lemma) ?: return emptyList()
+        return List(variants.len().toInt()) { i ->
+            val v = variants.get(i.toLong())
+            Variant(
+                card = Card(front = v.note.front, back = v.note.back, tags = v.note.tags),
+                preselected = v.preselected,
+                properName = v.properName,
+            )
+        }
+    }
+
+    override fun complete(text: String): List<Completion> {
+        val completions = app.complete(text)
+        return List(completions.len().toInt()) { i ->
+            val c = completions.get(i.toLong())
+            Completion(lemma = c.lemma, gloss = c.gloss, text = c.text)
+        }
+    }
 
     override fun add(deck: String, card: Card): Long {
         val note = Note()
@@ -42,9 +60,15 @@ class GoCore(bridge: AnkiDroidBridge, dictPath: String) : Core {
     override fun close() = app.close()
 
     private class GoScan(private val app: App, private val scan: Scan) : ScanSession {
-        override val items: List<ScanItem> = List(scan.len().toInt()) { i ->
-            val s = scan.get(i.toLong())
-            ScanItem(lemma = s.lemma, preview = s.preview, skipped = s.skipped, reason = s.reason)
+        private val current = MutableList(scan.len().toInt()) { item(scan.get(it.toLong())) }
+
+        // A snapshot: [nextChoice] changes [current] in place.
+        override val items: List<ScanItem> get() = current.toList()
+
+        override fun nextChoice(index: Int): ScanItem {
+            val s = scan.get(index.toLong())
+            s.choose(s.chosen() + 1) // the Go side wraps around
+            return item(s).also { current[index] = it }
         }
 
         override fun apply(selected: Set<Int>): ApplyOutcome {
@@ -56,6 +80,16 @@ class GoCore(bridge: AnkiDroidBridge, dictPath: String) : Core {
             val result = app.apply(scan)
             return ApplyOutcome(updated = result.updated.toInt(), failed = result.failed.toInt())
         }
+
+        private fun item(s: Suggestion) = ScanItem(
+            lemma = s.lemma,
+            front = s.front,
+            preview = s.preview,
+            skipped = s.skipped,
+            reason = s.reason,
+            choiceCount = s.choiceCount().toInt(),
+            choice = s.chosen().toInt(),
+        )
     }
 
     /** The Go-visible face of [AnkiDroidBridge]; exceptions become Go errors. */

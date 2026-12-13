@@ -28,12 +28,23 @@ tasks:
     cmds:
       - powershell -NoProfile -ExecutionPolicy Bypass -File uninstall.ps1 {{.CLI_ARGS}}
 
+  dict:
+    desc: Download the kaikki.org dump and build the desktop offline dictionary (data/de-compact.sqlite)
+    vars:
+      DUMP: data/kaikki-Deutsch.jsonl.gz
+    cmds:
+      - mkdir -p data
+      # -C - resumes an interrupted download instead of starting over.
+      - curl -fL -C - -o {{.DUMP}} https://kaikki.org/dewiktionary/Deutsch/kaikki.org-dictionary-Deutsch.jsonl.gz
+      - go run ./cmd/wikt-import -in {{.DUMP}} -out data/de-compact.sqlite
+      - rm {{.DUMP}}
+
   package:arch:
     desc: Build an Arch Linux package (binary + offline dictionary) into packaging/arch and install it
     dir: packaging/arch
     preconditions:
-      - sh: test -f ../../data/de-compact.jsonl
-        msg: "data/de-compact.jsonl is missing — build it with: go run ./cmd/wikt-import -in <kaikki dump> -out data/de-compact.jsonl"
+      - sh: test -f ../../data/de-compact.sqlite
+        msg: "data/de-compact.sqlite is missing — build it with: task dict"
     cmds:
       # BUILDDIR under a "_" dir so `go ... ./...` skips makepkg's src/pkg trees.
       - BUILDDIR="$PWD/_build" makepkg -fi --cleanbuild {{.CLI_ARGS}}

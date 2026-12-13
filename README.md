@@ -9,13 +9,17 @@ add-on.
 ## Features
 
 - **Add a word** — enter a German word, preview the generated card, confirm, repeat.
+  While you type, the offline dictionary suggests spellings with a short Russian
+  translation (completions of what you typed, and near-misses like `Shmuck` ->
+  `Schmuck`). A spelling with several entries (`See`, `schmuck`/`Schmuck`,
+  `essen`/`Essen`) offers a choice and each ticked entry becomes its own card.
 - **Scan a deck** — walk existing cards, find incomplete ones (no translation or
   missing the grammar expected for their part of speech) and fill in only the
   missing fields without touching what's already there.
 - **Two interchangeable dictionary sources** behind one model:
   - **Live German Wiktionary** (`de.wiktionary.org`) — no key, always fresh, one
     HTTP request per word (rate-limited by Wikimedia on bulk adds).
-  - **Offline kaikki.org dump** — a compact JSONL built once from the
+  - **Offline kaikki.org dump** — a compact SQLite dictionary built once from the
     `dewiktionary` dump. Zero network, zero rate limits — the right choice for
     adding many words.
 - **Meaningful color** — status (success/error/skipped), gender (der/die/das),
@@ -52,7 +56,7 @@ Build and run the TUI:
 go run ./cmd/anki
 ```
 
-It runs with no flags, defaulting to the offline dump at `data/de-compact.jsonl`
+It runs with no flags, defaulting to the offline dictionary at `data/de-compact.sqlite`
 and falling back to the live Wiktionary API if that file is absent.
 
 ### Flags
@@ -62,7 +66,7 @@ and falling back to the live Wiktionary API if that file is absent.
 | `-anki`  | `http://localhost:8765`  | AnkiConnect base URL                                     |
 | `-deck`  | `DEUTSCH`                | Target deck (skips the deck picker when set)            |
 | `-model` | `Простая`                | Anki note type for new cards                            |
-| `-dict`  | `data/de-compact.jsonl`  | Offline kaikki dump; falls back to the live API if absent |
+| `-dict`  | `data/de-compact.sqlite` | Offline SQLite dictionary; falls back to the live API if absent |
 
 To force the live source, point `-dict` at nothing:
 
@@ -74,37 +78,43 @@ go run ./cmd/anki -dict ""
 
 The offline source avoids Wikimedia's `HTTP 429` on bulk adds.
 
-1. Download the kaikki.org `dewiktionary` Deutsch dump (~3.1 GB):
-   `https://kaikki.org/dewiktionary/Deutsch/kaikki.org-dictionary-Deutsch.jsonl`
-2. Compact it into the form the loader reads (`.jsonl`, `.gz` and `.bz2` inputs
-   are accepted):
+```sh
+task dict
+```
 
-   ```sh
-   go run ./cmd/wikt-import -in kaikki.org-dictionary-Deutsch.jsonl -out data/de-compact.jsonl
-   ```
+downloads the kaikki.org `dewiktionary` Deutsch dump (gzipped), compacts it into
+`data/de-compact.sqlite` and deletes the raw dump. `cmd/anki` picks that file up
+automatically.
 
-3. Run `cmd/anki` — it picks up `data/de-compact.jsonl` automatically. The raw
-   dump can be deleted afterward.
-
-The compact dump comes in two formats, chosen by the `-out` suffix and detected
-automatically when read:
-
-- `.jsonl` — loaded into memory at startup (the desktop default);
-- `.sqlite` / `.db` — queried on demand, nothing is loaded up front. This is what
-  the Android app uses.
-
-An existing JSONL dump converts without the 3 GB download:
+The same by hand, e.g. from a dump you already have (`.jsonl`, `.gz` and `.bz2`
+inputs are accepted; the uncompressed dump is ~3.1 GB):
 
 ```sh
-go run ./cmd/wikt-import -compact -in data/de-compact.jsonl -out data/de-compact.sqlite
+go run ./cmd/wikt-import -in kaikki.org-dictionary-Deutsch.jsonl -out data/de-compact.sqlite
 ```
+
+The dictionary is SQLite (schema version 2) on both desktop and Android: queried
+on demand, one row per dictionary entry, so a spelling with several entries
+(`See` as masculine and feminine noun) returns all of them. Only the list of
+spellings used for near-miss suggestions is read into memory, in the background
+after start. A `-out` file with another suffix gets an intermediate JSONL dump,
+which `cmd/anki` does not read; convert it without the 3 GB download:
+
+```sh
+go run ./cmd/wikt-import -compact -in de-compact.jsonl -out data/de-compact.sqlite
+```
+
+`-compact` is only for a JSONL written by this version of `wikt-import`. A JSONL
+from an older version has one entry per lemma (no homographs, no proper-name
+flag), so converting it gives a dictionary without them: rebuild it from the dump
+with `task dict` instead.
 
 ## Arch Linux package
 
 `task package:arch` builds a pacman package from the current checkout into
 `packaging/arch/` (via `packaging/arch/PKGBUILD` and `makepkg`) and installs it
 right away (`makepkg -i`, asks for the sudo password). It bundles the
-offline dictionary, so build `data/de-compact.jsonl` first (see above).
+offline dictionary, so build `data/de-compact.sqlite` first (`task dict`).
 
 ```sh
 task package:arch
@@ -113,7 +123,7 @@ anki-deutsch
 
 The package installs the binary as `/usr/bin/anki-deutsch` (not `anki`, to avoid
 clashing with Anki itself) and the dump as
-`/usr/share/anki-deutsch/de-compact.jsonl`; the binary's `-dict` default points
+`/usr/share/anki-deutsch/de-compact.sqlite`; the binary's `-dict` default points
 there. Extra `makepkg` flags go after `--`, e.g. `task package:arch -- --nocheck`.
 
 ## Android
@@ -162,18 +172,23 @@ run `task android:release`.
 
 The offline dictionary is not part of the APK. The app looks words up in live
 Wiktionary until you tap *Download offline dictionary*, which fetches
-`de-compact.sqlite.gz` (~18 MB, ~73 MB unpacked) from the release tagged
-`dictionary-v1`. To refresh it from a newer kaikki dump:
+`de-compact.sqlite.gz` (~16 MB, ~75 MB unpacked) from the release tagged
+`dictionary-v2` (the number is the dictionary's schema version). To refresh it from a newer kaikki dump:
 
 ```sh
 curl -Lo data/kaikki-Deutsch.jsonl.gz https://kaikki.org/dewiktionary/Deutsch/kaikki.org-dictionary-Deutsch.jsonl.gz
 go run ./cmd/wikt-import -in data/kaikki-Deutsch.jsonl.gz -out data/de-compact.sqlite
 gzip -9 -k -f data/de-compact.sqlite
-gh release upload dictionary-v1 data/de-compact.sqlite.gz --clobber
+gh release upload dictionary-v2 data/de-compact.sqlite.gz --clobber
 ```
 
 The tag names the dictionary's schema version: a build that reads a different
-schema needs a new tag (and a new URL in `DictionaryDownloader`).
+schema needs a new tag (and a new URL in `DictionaryDownloader`). Publishing
+`dictionary-v2` is a manual step: create the release once
+(`gh release create dictionary-v2 --title "Dictionary v2" --notes "..."`) and upload
+the file as above. Until it exists, a build that points at `dictionary-v2` cannot
+download the dictionary. Release APKs of app 0.1.0 still read schema 1, so the
+release workflow keeps copying `de-compact.sqlite.gz` from `dictionary-v1`.
 
 Both modes were exercised on an emulator (Android 12, x86_64, AnkiDroid 2.25.3);
 the app has not been run on a physical device yet.
@@ -185,18 +200,18 @@ subdomains — each owns its own model; adapters and use-cases live in subpackag
 
 ```
 cmd/anki/                 composition root: flags, wiring, run
-cmd/wikt-import/          one-shot: raw kaikki dump -> compact JSONL or SQLite
+cmd/wikt-import/          one-shot: raw kaikki dump -> compact SQLite (or intermediate JSONL)
 packaging/arch/           PKGBUILD: Arch package (binary + offline dictionary)
 
 internal/
   lexicon/                model: Word, PartOfSpeech, Gender, grammar value objects
     wiktionary/           adapter: live German Wiktionary  -> lexicon.Word
-    wiktextract/          adapter: offline kaikki dump      -> lexicon.Word
+    wiktextract/          adapter: offline SQLite dictionary -> lexicon.Word
   flashcard/              model: Note, Field, Deck + completeness invariant
     anki/                 adapter: card storage via pkg/ankiconnect
     ankidroid/            adapter: card storage in AnkiDroid via a Kotlin bridge
   deckbuilder/            core model: Suggestion
-    usecase/              use cases: AddWord, ScanDeck, Apply, Decks + ports
+    usecase/              use cases: PreviewWord, Complete, ScanDeck, Apply, Decks + ports
   tui/                    Bubble Tea UI (talks only to deckbuilder/usecase)
 
 pkg/ankiconnect/          reusable low-level AnkiConnect HTTP client

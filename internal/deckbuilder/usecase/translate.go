@@ -118,17 +118,41 @@ var leadingArticles = map[string]bool{
 // alternatives ("Ursache n, der Grund"). All of that is dropped so only the
 // headword is looked up.
 func extractLemma(front string) string {
-	s := htmlNoise.ReplaceAllString(front, " ")
+	lemma, _ := parseFront(front)
+	return lemma
+}
 
-	// Keep only the first alternative when several are crammed into one field.
-	if i := strings.IndexAny(s, ",;/"); i >= 0 {
-		s = s[:i]
-	}
+// hints are what a card front or typed text says beyond the lemma.
+type hints struct {
+	genders   []lexicon.Gender // from der/die/das/ein/eine; nil when no article
+	reflexive bool             // "sich" before or after the lemma
+}
 
-	fields := strings.Fields(s)
+// articleGenders maps a leading article to the genders it allows.
+var articleGenders = map[string][]lexicon.Gender{
+	"der":  {lexicon.Masculine},
+	"die":  {lexicon.Feminine},
+	"das":  {lexicon.Neuter},
+	"ein":  {lexicon.Masculine, lexicon.Neuter},
+	"eine": {lexicon.Feminine},
+}
+
+// parseFront splits a card front or typed text into the lookup lemma (see
+// extractLemma) and the hints given by its article and "sich".
+func parseFront(front string) (string, hints) {
+	var h hints
+
+	fields := frontFields(front)
 
 	// Drop leading articles and "sich".
 	for len(fields) > 0 && leadingArticles[strings.ToLower(fields[0])] {
+		w := strings.ToLower(fields[0])
+		if w == "sich" {
+			h.reflexive = true
+		} else if h.genders == nil {
+			h.genders = articleGenders[w]
+		}
+
 		fields = fields[1:]
 	}
 
@@ -138,6 +162,10 @@ func extractLemma(front string) string {
 		last := fields[len(fields)-1]
 		if !isGrammarMarker(last) && !strings.EqualFold(last, "sich") {
 			break
+		}
+
+		if strings.EqualFold(last, "sich") {
+			h.reflexive = true
 		}
 
 		fields = fields[:len(fields)-1]
@@ -150,7 +178,33 @@ func extractLemma(front string) string {
 		lemma = gluedSuffix.ReplaceAllString(lemma, "")
 	}
 
-	return strings.TrimSpace(lemma)
+	return strings.TrimSpace(lemma), h
+}
+
+// frontFields splits a card front or typed text into tokens, dropping HTML
+// leftovers and every alternative but the first.
+func frontFields(front string) []string {
+	s := htmlNoise.ReplaceAllString(front, " ")
+
+	// Keep only the first alternative when several are crammed into one field.
+	if i := strings.IndexAny(s, ",;/"); i >= 0 {
+		s = s[:i]
+	}
+
+	return strings.Fields(s)
+}
+
+// leadingHints returns the leading article and "sich" tokens of a typed text
+// exactly as typed: the part parseFront strips before the lemma.
+func leadingHints(text string) []string {
+	fields := frontFields(text)
+
+	n := 0
+	for n < len(fields) && leadingArticles[strings.ToLower(fields[n])] {
+		n++
+	}
+
+	return fields[:n]
 }
 
 // isGrammarMarker reports whether a trailing token is grammar shorthand rather

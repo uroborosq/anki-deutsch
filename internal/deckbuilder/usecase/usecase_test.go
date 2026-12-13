@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -134,31 +135,25 @@ func TestTranslate(t *testing.T) {
 	}
 }
 
-// usecaseTranslate exercises translate through the public AddWord path, since
-// translate itself is unexported. It captures the Note handed to Cards.Add.
+// usecaseTranslate exercises translate through the public PreviewWord path, since
+// translate itself is unexported. It returns the Note of the first variant.
 func usecaseTranslate(t *testing.T, w *lexicon.Word) flashcard.Note {
 	t.Helper()
 
-	var got flashcard.Note
-
 	dict := usecasetest.FakeDictionary{
-		LookupFunc: func(ctx context.Context, lemma string) (*lexicon.Word, error) {
-			return w, nil
-		},
-	}
-	cards := usecasetest.FakeCards{
-		AddFunc: func(ctx context.Context, deck flashcard.DeckName, note flashcard.Note) (uint64, error) {
-			got = note
-			return 1, nil
+		LookupFunc: func(ctx context.Context, lemma string) ([]lexicon.Word, error) {
+			return []lexicon.Word{*w}, nil
 		},
 	}
 
-	svc := usecase.NewService(dict, cards)
-	if _, err := svc.AddWord(context.Background(), "deck", w.Lemma); err != nil {
-		t.Fatalf("AddWord returned error: %v", err)
+	svc := usecase.NewService(dict, usecasetest.FakeCards{})
+
+	variants, err := svc.PreviewWord(context.Background(), w.Lemma)
+	if err != nil {
+		t.Fatalf("PreviewWord returned error: %v", err)
 	}
 
-	return got
+	return variants[0].Note
 }
 
 func TestExtractLemma(t *testing.T) {
@@ -217,7 +212,7 @@ func scanLemma(t *testing.T, front string) string {
 	var seen string
 
 	dict := usecasetest.FakeDictionary{
-		LookupFunc: func(ctx context.Context, lemma string) (*lexicon.Word, error) {
+		LookupFunc: func(ctx context.Context, lemma string) ([]lexicon.Word, error) {
 			seen = lemma
 			return nil, lexicon.ErrNotFound
 		},
@@ -236,7 +231,7 @@ func scanLemma(t *testing.T, front string) string {
 	return seen
 }
 
-func TestAddWordHappyPath(t *testing.T) {
+func TestPreviewThenAddHappyPath(t *testing.T) {
 	word := &lexicon.Word{
 		Lemma:        "Haus",
 		PartOfSpeech: lexicon.Noun,
@@ -251,8 +246,8 @@ func TestAddWordHappyPath(t *testing.T) {
 	)
 
 	dict := usecasetest.FakeDictionary{
-		LookupFunc: func(ctx context.Context, lemma string) (*lexicon.Word, error) {
-			return word, nil
+		LookupFunc: func(ctx context.Context, lemma string) ([]lexicon.Word, error) {
+			return []lexicon.Word{*word}, nil
 		},
 	}
 	cards := usecasetest.FakeCards{
@@ -265,9 +260,14 @@ func TestAddWordHappyPath(t *testing.T) {
 	}
 	svc := usecase.NewService(dict, cards)
 
-	id, err := svc.AddWord(context.Background(), "vocab", "Haus")
+	variants, err := svc.PreviewWord(context.Background(), "Haus")
 	if err != nil {
-		t.Fatalf("AddWord error: %v", err)
+		t.Fatalf("PreviewWord error: %v", err)
+	}
+
+	id, err := svc.AddNote(context.Background(), "vocab", variants[0].Note)
+	if err != nil {
+		t.Fatalf("AddNote error: %v", err)
 	}
 
 	if id != 42 {
@@ -288,10 +288,10 @@ func TestAddWordHappyPath(t *testing.T) {
 	}
 }
 
-func TestAddWordLookupError(t *testing.T) {
+func TestPreviewWordLookupError(t *testing.T) {
 	wantErr := errors.New("boom")
 	dict := usecasetest.FakeDictionary{
-		LookupFunc: func(ctx context.Context, lemma string) (*lexicon.Word, error) {
+		LookupFunc: func(ctx context.Context, lemma string) ([]lexicon.Word, error) {
 			return nil, wantErr
 		},
 	}
@@ -303,7 +303,7 @@ func TestAddWordLookupError(t *testing.T) {
 	}
 
 	svc := usecase.NewService(dict, cards)
-	if _, err := svc.AddWord(context.Background(), "deck", "x"); !errors.Is(err, wantErr) {
+	if _, err := svc.PreviewWord(context.Background(), "x"); !errors.Is(err, wantErr) {
 		t.Errorf("err = %v, want %v", err, wantErr)
 	}
 }
@@ -317,8 +317,8 @@ func TestScanDeckFound(t *testing.T) {
 		Definitions:  []string{"house"},
 	}
 	dict := usecasetest.FakeDictionary{
-		LookupFunc: func(ctx context.Context, lemma string) (*lexicon.Word, error) {
-			return word, nil
+		LookupFunc: func(ctx context.Context, lemma string) ([]lexicon.Word, error) {
+			return []lexicon.Word{*word}, nil
 		},
 	}
 	cards := usecasetest.FakeCards{
@@ -342,8 +342,14 @@ func TestScanDeckFound(t *testing.T) {
 	want := deckbuilder.Suggestion{
 		NoteID:  7,
 		Lemma:   "Haus",
+		Front:   "das Haus",
 		Fields:  map[string]string{"Back": wantBack},
 		Preview: wantBack,
+		Choices: []deckbuilder.Choice{{
+			Front:   "das Haus",
+			Fields:  map[string]string{"Back": wantBack},
+			Preview: wantBack,
+		}},
 	}
 	if !reflect.DeepEqual(got[0], want) {
 		t.Errorf("suggestion = %+v, want %+v", got[0], want)
@@ -352,7 +358,7 @@ func TestScanDeckFound(t *testing.T) {
 
 func TestScanDeckNotFound(t *testing.T) {
 	dict := usecasetest.FakeDictionary{
-		LookupFunc: func(ctx context.Context, lemma string) (*lexicon.Word, error) {
+		LookupFunc: func(ctx context.Context, lemma string) ([]lexicon.Word, error) {
 			return nil, lexicon.ErrNotFound
 		},
 	}
@@ -442,5 +448,243 @@ func TestApplyUpdateErrorCountsSkipped(t *testing.T) {
 
 	if updated != 1 || skipped != 1 {
 		t.Errorf("updated=%d skipped=%d, want 1 and 1", updated, skipped)
+	}
+}
+
+func wordsDict(words ...lexicon.Word) usecasetest.FakeDictionary {
+	return usecasetest.FakeDictionary{
+		LookupFunc: func(ctx context.Context, lemma string) ([]lexicon.Word, error) {
+			return words, nil
+		},
+	}
+}
+
+func seeWords() []lexicon.Word {
+	return []lexicon.Word{
+		{Lemma: "See", PartOfSpeech: lexicon.Noun, Gender: lexicon.Masculine, Russian: []string{"озеро"}},
+		{Lemma: "See", PartOfSpeech: lexicon.Noun, Gender: lexicon.Feminine, Russian: []string{"море"}},
+	}
+}
+
+func scanFronts(t *testing.T, dict usecase.Dictionary, fronts ...string) ([]deckbuilder.Suggestion, usecase.Service, map[uint64]string) {
+	t.Helper()
+
+	updates := map[uint64]string{}
+
+	cards := usecasetest.FakeCards{
+		FindIncompleteFunc: func(ctx context.Context, deck flashcard.DeckName) ([]flashcard.Note, error) {
+			var notes []flashcard.Note
+			for i, f := range fronts {
+				notes = append(notes, flashcard.Note{ID: uint64(i + 1), Front: f})
+			}
+
+			return notes, nil
+		},
+		UpdateFunc: func(ctx context.Context, id uint64, fields map[string]string) error {
+			updates[id] = fields["Back"]
+			return nil
+		},
+	}
+
+	svc := usecase.NewService(dict, cards)
+
+	sgs, err := svc.ScanDeck(context.Background(), "deck")
+	if err != nil {
+		t.Fatalf("ScanDeck: %v", err)
+	}
+
+	return sgs, svc, updates
+}
+
+func TestPreviewWordTypedArticle(t *testing.T) {
+	svc := usecase.NewService(wordsDict(seeWords()...), usecasetest.FakeCards{})
+
+	got, err := svc.PreviewWord(context.Background(), "der See")
+	if err != nil || len(got) != 1 || got[0].Note.Front != "der See" {
+		t.Errorf("der See: %+v, %v", got, err)
+	}
+
+	got, err = svc.PreviewWord(context.Background(), "See")
+	if err != nil || len(got) != 2 {
+		t.Errorf("See: %+v, %v", got, err)
+	}
+}
+
+func TestPreviewWordCaseDoesNotNarrow(t *testing.T) {
+	dict := wordsDict(
+		lexicon.Word{Lemma: "Schmuck", PartOfSpeech: lexicon.Noun, Gender: lexicon.Masculine},
+		lexicon.Word{Lemma: "schmuck", PartOfSpeech: lexicon.Adjective},
+	)
+	svc := usecase.NewService(dict, usecasetest.FakeCards{})
+
+	got, err := svc.PreviewWord(context.Background(), "schmuck")
+	if err != nil || len(got) != 2 || got[0].Note.Front != "schmuck" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+}
+
+func TestScanAmbiguous(t *testing.T) {
+	sgs, _, _ := scanFronts(t, wordsDict(seeWords()...), "See", "die See")
+
+	if len(sgs[0].Choices) != 2 || !sgs[0].Ambiguous() || sgs[0].Front != "der See" {
+		t.Fatalf("See: %+v", sgs[0])
+	}
+
+	if sgs[0].Fields["Back"] != sgs[0].Choices[0].Fields["Back"] {
+		t.Error("Fields should mirror the first choice")
+	}
+
+	if len(sgs[1].Choices) != 1 || sgs[1].Front != "die See" {
+		t.Errorf("die See: %+v", sgs[1])
+	}
+}
+
+func TestScanChoicesHaveOwnFields(t *testing.T) {
+	sgs, _, _ := scanFronts(t, wordsDict(seeWords()...), "See")
+
+	sgs[0].Choices[0].Fields["Back"] = "changed"
+
+	if sgs[0].Choices[1].Fields["Back"] == "changed" {
+		t.Error("choices share a Fields map")
+	}
+}
+
+func TestScanNotFound(t *testing.T) {
+	dict := usecasetest.FakeDictionary{
+		LookupFunc: func(ctx context.Context, lemma string) ([]lexicon.Word, error) {
+			return nil, lexicon.ErrNotFound
+		},
+	}
+
+	sgs, _, _ := scanFronts(t, dict, "Xyz")
+	if !sgs[0].Skipped || sgs[0].Reason != "not found" || len(sgs[0].Choices) != 0 {
+		t.Errorf("got %+v", sgs[0])
+	}
+}
+
+func TestApplyUsesChosen(t *testing.T) {
+	sgs, svc, updates := scanFronts(t, wordsDict(seeWords()...), "See")
+
+	sg := sgs[0].Choose(1)
+	if _, _, err := svc.Apply(context.Background(), []deckbuilder.Suggestion{sg}); err != nil {
+		t.Fatal(err)
+	}
+
+	if updates[1] != sgs[0].Choices[1].Fields["Back"] || updates[1] == sgs[0].Choices[0].Fields["Back"] {
+		t.Errorf("updated with %q", updates[1])
+	}
+}
+
+func completer(calls *[]string, matches []lexicon.Match) usecasetest.FakeCompleter {
+	return usecasetest.FakeCompleter{
+		FakeDictionary: wordsDict(),
+		CompleteFunc: func(ctx context.Context, text string, limit int) ([]lexicon.Match, error) {
+			*calls = append(*calls, fmt.Sprintf("%s/%d", text, limit))
+			return matches, nil
+		},
+	}
+}
+
+func TestCompleteGloss(t *testing.T) {
+	var calls []string
+
+	c := completer(&calls, []lexicon.Match{
+		{Lemma: "See", Words: []lexicon.Word{{Russian: []string{"озеро"}}, {Russian: []string{"море"}}}},
+		{Lemma: "manchenorts", Words: []lexicon.Word{{Definitions: []string{"an manchen Orten"}}}},
+	})
+
+	got, err := usecase.NewService(c, usecasetest.FakeCards{}).Complete(context.Background(), "Se")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []deckbuilder.Completion{
+		{Lemma: "See", Gloss: "озеро; море", Text: "See"},
+		{Lemma: "manchenorts", Gloss: "an manchen Orten", Text: "manchenorts"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestCompleteShortText(t *testing.T) {
+	var calls []string
+
+	svc := usecase.NewService(completer(&calls, nil), usecasetest.FakeCards{})
+
+	for _, text := range []string{"", "a", "der "} {
+		if got, err := svc.Complete(context.Background(), text); got != nil || err != nil {
+			t.Errorf("Complete(%q) = %v, %v", text, got, err)
+		}
+	}
+
+	if len(calls) != 0 {
+		t.Errorf("completer called: %v", calls)
+	}
+}
+
+func TestCompleteWithoutCompleter(t *testing.T) {
+	got, err := usecase.NewService(wordsDict(), usecasetest.FakeCards{}).Complete(context.Background(), "See")
+	if got != nil || err != nil {
+		t.Errorf("got %v, %v", got, err)
+	}
+}
+
+func TestCompleteStripsArticle(t *testing.T) {
+	var calls []string
+
+	svc := usecase.NewService(completer(&calls, nil), usecasetest.FakeCards{})
+	if _, err := svc.Complete(context.Background(), "der Se"); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(calls, []string{"Se/6"}) {
+		t.Errorf("calls = %v", calls)
+	}
+}
+
+func TestCompleteTextKeepsArticle(t *testing.T) {
+	cases := []struct{ text, lemma, want string }{
+		{"der Se", "See", "der See"},
+		{"sich freu", "freuen", "sich freuen"},
+		{"Se", "See", "See"},
+	}
+
+	for _, c := range cases {
+		var calls []string
+
+		svc := usecase.NewService(completer(&calls, []lexicon.Match{{Lemma: c.lemma}}), usecasetest.FakeCards{})
+
+		got, err := svc.Complete(context.Background(), c.text)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("Complete(%q) = %+v, %v", c.text, got, err)
+		}
+
+		if got[0].Text != c.want || got[0].Lemma != c.lemma {
+			t.Errorf("Complete(%q) = %+v, want Text %q", c.text, got[0], c.want)
+		}
+	}
+}
+
+func emptyDict() usecasetest.FakeDictionary {
+	return usecasetest.FakeDictionary{
+		LookupFunc: func(ctx context.Context, lemma string) ([]lexicon.Word, error) {
+			return nil, nil
+		},
+	}
+}
+
+func TestPreviewWordEmptyLookupIsNotFound(t *testing.T) {
+	svc := usecase.NewService(emptyDict(), usecasetest.FakeCards{})
+
+	if _, err := svc.PreviewWord(context.Background(), "Xyz"); !errors.Is(err, lexicon.ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestScanDeckEmptyLookupIsNotFound(t *testing.T) {
+	sgs, _, _ := scanFronts(t, emptyDict(), "Xyz")
+	if !sgs[0].Skipped || sgs[0].Reason != "not found" || len(sgs[0].Choices) != 0 {
+		t.Errorf("got %+v", sgs[0])
 	}
 }
