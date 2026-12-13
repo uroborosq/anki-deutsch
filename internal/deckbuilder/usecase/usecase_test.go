@@ -688,3 +688,53 @@ func TestScanDeckEmptyLookupIsNotFound(t *testing.T) {
 		t.Errorf("got %+v", sgs[0])
 	}
 }
+
+func TestScanDeckTranslationField(t *testing.T) {
+	dict := usecasetest.FakeDictionary{
+		LookupFunc: func(ctx context.Context, lemma string) ([]lexicon.Word, error) {
+			w := lexicon.Word{Lemma: lemma, PartOfSpeech: lexicon.Noun, Gender: lexicon.Neuter}
+			if lemma == "Obst" {
+				w.Russian = []string{"фрукты"}
+			}
+
+			return []lexicon.Word{w}, nil
+		},
+	}
+	cards := usecasetest.FakeCards{
+		FindIncompleteFunc: func(ctx context.Context, deck flashcard.DeckName) ([]flashcard.Note, error) {
+			return []flashcard.Note{
+				{ID: 1, Front: "das Obst"},
+				{ID: 2, Front: "das Obst", Translation: "моё"},
+				{ID: 3, Front: "das Obst", Translation: " \n"},
+				{ID: 4, Front: "das Haus"},
+			}, nil
+		},
+	}
+	svc := usecase.NewService(dict, cards)
+
+	got, err := svc.ScanDeck(context.Background(), "deck")
+	if err != nil {
+		t.Fatalf("ScanDeck error: %v", err)
+	}
+
+	want := []map[string]string{
+		{"Back": "фрукты", "Translation": "фрукты"},
+		{"Back": "фрукты"}, // the note's own Translation is kept
+		{"Back": "фрукты", "Translation": "фрукты"},
+		{"Back": ""}, // no Russian translation: nothing to write, nothing wiped
+	}
+
+	if len(got) != len(want) {
+		t.Fatalf("got %d suggestions, want %d", len(got), len(want))
+	}
+
+	for i := range want {
+		if !reflect.DeepEqual(got[i].Fields, want[i]) {
+			t.Errorf("note %d: Fields = %v, want %v", got[i].NoteID, got[i].Fields, want[i])
+		}
+
+		if !reflect.DeepEqual(got[i].Choices[0].Fields, want[i]) {
+			t.Errorf("note %d: choice Fields = %v, want %v", got[i].NoteID, got[i].Choices[0].Fields, want[i])
+		}
+	}
+}

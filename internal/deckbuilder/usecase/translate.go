@@ -61,8 +61,12 @@ func translate(w *lexicon.Word) flashcard.Note {
 
 	// Back: Russian translation first, then word forms, then the German meaning
 	// below a separator. The German block is supplementary context.
+	// The same translation is also the Translation field: the question of the
+	// reverse card, which must not show the forms or the German meaning.
+	ru := strings.Join(w.Russian, ", ")
+
 	var lines []string
-	if ru := strings.Join(w.Russian, ", "); ru != "" {
+	if ru != "" {
 		lines = append(lines, ru)
 	}
 
@@ -76,9 +80,10 @@ func translate(w *lexicon.Word) flashcard.Note {
 	}
 
 	return flashcard.Note{
-		Front: front,
-		Back:  strings.Join(lines, "\n"),
-		Tags:  []string{"german", "auto"},
+		Front:       front,
+		Back:        strings.Join(lines, "\n"),
+		Translation: ru,
+		Tags:        []string{"german", "auto"},
 	}
 }
 

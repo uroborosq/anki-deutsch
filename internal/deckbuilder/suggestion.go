@@ -15,7 +15,8 @@ type Choice struct {
 // Suggestion is a proposed enrichment of one existing note produced by a deck
 // scan. Choices holds the candidate variants (empty when Skipped, otherwise at
 // least one); Chosen indexes the active one and Front, Fields and Preview mirror
-// it. Fields holds the note fields to overwrite (e.g. {"Back": "..."}). When
+// it. Fields holds the note fields to overwrite: always "Back", and
+// "Translation" when the dictionary has one and the note has none yet. When
 // Skipped is true the lookup failed and Reason explains why.
 type Suggestion struct {
 	NoteID  uint64

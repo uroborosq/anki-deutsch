@@ -81,12 +81,14 @@ func rank(words []lexicon.Word, lemma string) []lexicon.Word {
 }
 
 // variants turns ranked words into cards: one per distinct front, merging
-// words that share a front into one numbered Back.
+// words that share a front into one numbered Back, and their distinct
+// translations into one Translation.
 func variants(words []lexicon.Word) []deckbuilder.Variant {
 	type group struct {
 		backs    []string
-		note     int  // index of the first word's note
-		ordinary bool // at least one merged word is not a proper name
+		russian  []string // distinct non-empty translations, first seen first
+		note     int      // index of the first word's note
+		ordinary bool     // at least one merged word is not a proper name
 	}
 
 	var (
@@ -108,6 +110,10 @@ func variants(words []lexicon.Word) []deckbuilder.Variant {
 
 		if !slices.Contains(g.backs, n.Back) {
 			g.backs = append(g.backs, n.Back)
+		}
+
+		if n.Translation != "" && !slices.Contains(g.russian, n.Translation) {
+			g.russian = append(g.russian, n.Translation)
 		}
 
 		if !words[i].ProperName {
@@ -133,6 +139,8 @@ func variants(words []lexicon.Word) []deckbuilder.Variant {
 
 			note.Back = strings.Join(blocks, "\n\n")
 		}
+
+		note.Translation = strings.Join(g.russian, "; ")
 
 		out = append(out, deckbuilder.Variant{
 			Note:        note,

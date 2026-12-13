@@ -125,10 +125,18 @@ func (s *service) ScanDeck(ctx context.Context, deck flashcard.DeckName) ([]deck
 		vs := variants(rank(narrow(words, lemma, h, true), lemma))
 		choices := make([]deckbuilder.Choice, len(vs))
 
+		// A translation the note already has is the user's own: keep it.
+		ownTranslation := strings.TrimSpace(note.Translation) != ""
+
 		for i, v := range vs {
+			fields := map[string]string{flashcard.FieldBack: v.Note.Back}
+			if v.Note.Translation != "" && !ownTranslation {
+				fields[flashcard.FieldTranslation] = v.Note.Translation
+			}
+
 			choices[i] = deckbuilder.Choice{
 				Front:   v.Note.Front,
-				Fields:  map[string]string{"Back": v.Note.Back},
+				Fields:  fields,
 				Preview: v.Note.Back,
 			}
 		}

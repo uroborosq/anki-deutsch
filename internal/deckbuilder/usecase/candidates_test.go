@@ -163,3 +163,53 @@ func TestGloss(t *testing.T) {
 		t.Errorf("gloss = %q, want %q", got, want)
 	}
 }
+
+func TestTranslateTranslation(t *testing.T) {
+	w := noun("Obst", lexicon.Neuter)
+	w.Plural, w.Russian = "—", []string{"фрукты", "плоды"}
+
+	if got := translate(&w).Translation; got != "фрукты, плоды" {
+		t.Errorf("Translation = %q", got)
+	}
+
+	// Without a Russian translation there is no reverse question, even though
+	// Back still has the forms.
+	bare := noun("Haus", lexicon.Neuter)
+	bare.Plural = "Häuser"
+
+	if got := translate(&bare).Translation; got != "" {
+		t.Errorf("Translation = %q, want empty", got)
+	}
+}
+
+func TestVariantsMergedTranslation(t *testing.T) {
+	a := noun("Bank", lexicon.Feminine)
+	a.Plural, a.Russian = "Bänke", []string{"скамья"}
+	b := noun("Bank", lexicon.Feminine)
+	b.Plural, b.Russian = "Banken", []string{"банк"}
+	// Same translation as a, different forms: merged into Back, not repeated.
+	c := noun("Bank", lexicon.Feminine)
+	c.Plural, c.Russian = "Bankes", []string{"скамья"}
+	// No translation at all: contributes nothing.
+	d := noun("Bank", lexicon.Feminine)
+	d.Plural = "Bänken"
+
+	got := variants([]lexicon.Word{a, b, c, d})
+	if len(got) != 1 {
+		t.Fatalf("got %d variants, want 1", len(got))
+	}
+
+	if want := "скамья; банк"; got[0].Note.Translation != want {
+		t.Errorf("Translation = %q, want %q", got[0].Note.Translation, want)
+	}
+}
+
+func TestVariantsSingleTranslation(t *testing.T) {
+	a := noun("See", lexicon.Masculine)
+	a.Russian = []string{"озеро"}
+
+	got := variants([]lexicon.Word{a})
+	if len(got) != 1 || got[0].Note.Translation != "озеро" {
+		t.Fatalf("got %+v", got)
+	}
+}

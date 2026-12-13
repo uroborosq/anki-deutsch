@@ -27,11 +27,16 @@ type Completer interface {
 }
 
 // Cards is the outbound port for the Anki card store. Implemented by
-// flashcard/anki.
+// flashcard/anki and flashcard/ankidroid.
 type Cards interface {
 	Add(ctx context.Context, deck flashcard.DeckName, note flashcard.Note) (uint64, error)
 	Decks(ctx context.Context) ([]flashcard.DeckName, error)
+	// FindIncomplete returns the notes of deck whose Back is blank. A note's
+	// Translation is empty when its note type has no such field.
 	FindIncomplete(ctx context.Context, deck flashcard.DeckName) ([]flashcard.Note, error)
+	// Update overwrites the named fields of a note. A field the note's type
+	// does not have is skipped without an error: a scan proposes Translation
+	// for every note, and older note types have only Front and Back.
 	Update(ctx context.Context, id uint64, fields map[string]string) error
 }
 
