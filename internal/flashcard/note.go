@@ -8,13 +8,15 @@ import "strings"
 // DeckName identifies an Anki deck.
 type DeckName string
 
-// Note is an Anki note in the "Front/Back" shape used by this app. ID is zero
-// for a not-yet-created note.
+// Note is an Anki note in the shape used by this app. ID is zero for a
+// not-yet-created note. Translation is the question of the reverse (Russian to
+// German) card; it is empty for notes of types without such a field.
 type Note struct {
-	ID    uint64
-	Front string
-	Back  string
-	Tags  []string
+	ID          uint64
+	Front       string
+	Back        string
+	Translation string
+	Tags        []string
 }
 
 // IsComplete reports whether a note already carries its translation/grammar.
