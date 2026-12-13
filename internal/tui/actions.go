@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -204,9 +205,22 @@ func (m *Model) saveEdit() (tea.Model, tea.Cmd) {
 		m.state = stateAddVariants
 	}
 
+	oldBack := note.Back
 	note.Front = strings.TrimSpace(m.editFront.Value())
 	note.Back = strings.TrimRight(m.editBack.Value(), "\n")
-	note.Translation = strings.TrimSpace(m.editTranslation.Value())
+
+	switch {
+	case m.editTranslation.Value() != m.editSeedTranslation:
+		note.Translation = strings.TrimSpace(m.editTranslation.Value())
+	case slices.Contains(note.Tags, "manual") && note.Translation != "" && note.Translation == oldBack:
+		// Untouched, and it was the copy of a hand-written Back (below): it
+		// follows the Back, so fixing a typo there fixes the reverse question.
+		// A dictionary card's Translation is never rewritten behind the user.
+		note.Translation = note.Back
+	default:
+		// Untouched: keep the stored value, which the single-line field may
+		// only show flattened.
+	}
 
 	// A hand-written Back is the translation itself, so it doubles as the
 	// reverse question unless the user typed a different one. A dictionary

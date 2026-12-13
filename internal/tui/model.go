@@ -111,6 +111,10 @@ type Model struct {
 	editTranslation textinput.Model
 	editFocus       int
 	manualEdit      bool
+	// editSeedTranslation is the Translation field as the editor opened it
+	// (single-line, so a multi-line value is flattened): while the field still
+	// equals it, the user has not touched the reverse question.
+	editSeedTranslation string
 	// variantEdit is true when the editor edits the variant under the cursor,
 	// so save and esc return to the variants screen.
 	variantEdit bool
@@ -368,6 +372,7 @@ func (m *Model) enterEdit() (tea.Model, tea.Cmd) {
 	m.editFront.SetValue(note.Front)
 	m.editBack.SetValue(note.Back)
 	m.editTranslation.SetValue(note.Translation)
+	m.editSeedTranslation = m.editTranslation.Value()
 	m.editFocus = 0
 	m.manualEdit = false
 	m.state = stateAddEdit
@@ -389,6 +394,7 @@ func (m *Model) enterManualEdit(lemma string) (tea.Model, tea.Cmd) {
 	m.editFront.SetValue(lemma)
 	m.editBack.SetValue("")
 	m.editTranslation.SetValue("")
+	m.editSeedTranslation = ""
 	m.editFocus = 1 // focus the Back field — the Front is already the word
 	m.manualEdit = true
 	m.variantEdit = false

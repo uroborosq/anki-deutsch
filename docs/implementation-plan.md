@@ -471,7 +471,7 @@ Back, Quit; дополнения — Prev, Next, Apply с самым широк�
 `addBatchDoneMsg{[]addResult}`, `scanDoneMsg{[]Suggestion}`, `scanErrMsg{error}`,
 `applyDoneMsg{updated, failed int}`, `applyErrMsg{error}`.
 
-Редактор: три поля — Front (`textinput`), Back (`textarea`), Translation (`textinput`), `editFocus` 0/1/2, действия `actFocusFront`/`actFocusBack`/`actFocusTranslation`. При сохранении `Translation` обрезается по краям; у ручной карточки (`manualEdit`) пустой `Translation` заменяется на Back. Заголовок и поле каждого из трёх — отдельные зоны (`field-front-label`, `field-front`, `field-back-label`, `field-back`, `field-translation-label`, `field-translation`), чтобы видимое поле тапалось даже при обрезанном заголовке. Высота textarea Back в `setSize` — `clamp(h - editorChrome - footer, 2, 6)` (`editorChrome` = 11 строк), при неизвестной высоте 6.
+Редактор: три поля — Front (`textinput`), Back (`textarea`), Translation (`textinput`), `editFocus` 0/1/2, действия `actFocusFront`/`actFocusBack`/`actFocusTranslation`. При сохранении `Translation` обрезается по краям; у ручной карточки (`manualEdit`) пустой `Translation` заменяется на Back. Нетронутое поле (равно `editSeedTranslation`) сохраняет прежнее значение без «сплющивания» переводов строк, а у карточки с тегом `manual`, где оно было копией Back, — следует за новым Back. Заголовок и поле каждого из трёх — отдельные зоны (`field-front-label`, `field-front`, `field-back-label`, `field-back`, `field-translation-label`, `field-translation`), чтобы видимое поле тапалось даже при обрезанном заголовке. Высота textarea Back в `setSize` — `clamp(h - editorChrome - footer, 2, 6)` (`editorChrome` = 11 строк), при неизвестной высоте 6.
 
 **Правило:** все HTTP-вызовы — только внутри `tea.Cmd`, возвращающих `tea.Msg`.
 В `Update` никаких синхронных сетевых вызовов, иначе UI зависает.
@@ -623,7 +623,12 @@ android/app/src/main/kotlin/io/github/uroborosq/ankideutsch/
   локализованный Basic), пропускаются — дополнить их всё равно нельзя.
 - `FindNotes` отдаёт и `translation` (пусто, если у типа нет поля `Translation`).
 - `UpdateField` для поля, которого у типа заметки нет, ничего не делает (сканирование
-  предлагает `Translation` и заметкам старых типов).
+  предлагает `Translation` и заметкам старых типов); если сам тип заметки прочитать
+  не удалось — ошибка, а не «поля нет». Go-адаптер пишет поля по одному, `Back` —
+  последним: заметка неполная, пока Back пуст, и при сбое на другом поле она
+  попадёт в следующее сканирование.
+- Тип с нашим именем, поля которого AnkiDroid не отдал, — ошибка `note type
+  "anki-deutsch" (<id>) cannot be read`, а не повод создать двойника.
 - `UpdateField` — чтение заметки + замена одного поля + `updateNoteFields` (API
   AnkiDroid принимает только полный массив полей), остальные поля сохраняются.
 

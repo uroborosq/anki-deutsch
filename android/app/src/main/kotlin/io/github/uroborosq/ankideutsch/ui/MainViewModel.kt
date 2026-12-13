@@ -213,12 +213,20 @@ class MainViewModel(private val io: CoroutineDispatcher = Dispatchers.IO) : View
      * A hand-written Back is the translation itself, so on a manual card it
      * doubles as the reverse question unless a different [translation] was
      * typed. A dictionary card left without one stays without a reverse card.
+     * On a hand-written card a [translation] left as it was, when it was such
+     * a copy of the Back, follows the new Back: fixing a typo there fixes the
+     * reverse question. A dictionary card's translation is never rewritten.
      */
     fun save(front: String, back: String, translation: String) {
         val s = _screen.value as? Screen.Editor ?: return
         if (front.isBlank()) return
 
-        val reverse = translation.trim().ifEmpty { if (s.manual) back else "" }
+        val typed = translation.trim()
+        val reverse = when {
+            typed.isEmpty() -> if (s.manual) back else ""
+            s.card.tags == MANUAL_TAGS && typed == s.card.translation && typed == s.card.back -> back
+            else -> typed
+        }
         val card = s.card.copy(front = front.trim(), back = back, translation = reverse)
         val variants = variantsInEdit
         _screen.value = if (s.variantIndex != null && variants != null) {

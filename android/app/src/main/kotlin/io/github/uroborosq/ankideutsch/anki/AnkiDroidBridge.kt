@@ -31,7 +31,7 @@ class AnkiDroidBridge(private val store: AnkiStore) {
 
         val model = noteModel(decodeNoteType(noteType))
         val fields = placeFields(model.fieldNames, mapOf(FRONT to front, BACK to back, TRANSLATION to translation))
-            ?: throw BridgeException("note type ${model.id} has no Front, Back and Translation fields")
+            ?: throw BridgeException("note type \"anki-deutsch\" has no Front, Back and Translation fields")
 
         // Anki's duplicate check looks at the first field only, so it is only
         // meaningful when that field is Front.
@@ -74,8 +74,9 @@ class AnkiDroidBridge(private val store: AnkiStore) {
      */
     fun updateField(noteId: Long, field: String, value: String) {
         val note = store.note(noteId) ?: throw BridgeException("note $noteId not found")
-        val fields = store.fieldNames(note.modelId)?.let { replaceField(it, note.fields, field, value) }
-            ?: return
+        val names = store.fieldNames(note.modelId)
+            ?: throw BridgeException("note type of note $noteId not found")
+        val fields = replaceField(names, note.fields, field, value) ?: return
 
         store.updateFields(noteId, fields)
     }
@@ -94,7 +95,12 @@ class AnkiDroidBridge(private val store: AnkiStore) {
         noteModel?.let { return it }
 
         val candidates = store.models().filterValues { it == spec.name }.keys.sorted()
-            .mapNotNull { id -> store.fieldNames(id)?.let { Model(id, it) } }
+            .map { id ->
+                // Guessing "no such type" here would create a twin of it.
+                val names = store.fieldNames(id)
+                    ?: throw BridgeException("note type \"${spec.name}\" ($id) cannot be read")
+                Model(id, names)
+            }
 
         val model = candidates.firstOrNull { it.fieldNames.containsAll(spec.fields) }
             ?: candidates.firstOrNull()?.let { incomplete ->

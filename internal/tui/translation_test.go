@@ -125,3 +125,53 @@ func TestTapTranslationField(t *testing.T) {
 		t.Fatalf("typed into the wrong field: translation=%q back=%q", m.editTranslation.Value(), m.editBack.Value())
 	}
 }
+
+// The copy made for a manual card is not a value of its own: correcting the
+// Back on a second visit to the editor corrects the reverse question too, and
+// an untouched multi-line copy is not flattened by the single-line field.
+func TestCopiedTranslationFollowsBack(t *testing.T) {
+	m := inputScreen(t, usecasetest.FakeService{})
+	m.input.SetValue("Hund")
+	m.do(actManual)
+	m.editBack.SetValue("собака\nпёс")
+	m.do(actSave)
+
+	m.do(actEdit)
+	m.do(actSave)
+
+	if m.previewNote.Translation != "собака\nпёс" {
+		t.Fatalf("untouched Translation = %q, want it unchanged", m.previewNote.Translation)
+	}
+
+	m.do(actEdit)
+	m.editBack.SetValue("собака\nпсина")
+	m.do(actSave)
+
+	if m.previewNote.Translation != "собака\nпсина" {
+		t.Fatalf("Translation = %q, want it to follow the corrected Back", m.previewNote.Translation)
+	}
+}
+
+func TestOwnTranslationSurvivesBackEdit(t *testing.T) {
+	m := previewOf(t, hund)
+	m.do(actEdit)
+	m.editBack.SetValue("собака, пёс\nPlural: die Hunde")
+	m.do(actSave)
+
+	if m.previewNote.Translation != "собака" {
+		t.Fatalf("Translation = %q, want собака", m.previewNote.Translation)
+	}
+}
+
+// A dictionary card whose Back happens to be just the translation is not a
+// hand-written copy: notes added to its Back must not leak into the question.
+func TestDictionaryTranslationDoesNotFollowBack(t *testing.T) {
+	m := previewOf(t, flashcard.Note{Front: "die See", Back: "море", Translation: "море", Tags: []string{"german", "auto"}})
+	m.do(actEdit)
+	m.editBack.SetValue("море\nкнижн.")
+	m.do(actSave)
+
+	if m.previewNote.Translation != "море" {
+		t.Fatalf("Translation = %q, want море", m.previewNote.Translation)
+	}
+}

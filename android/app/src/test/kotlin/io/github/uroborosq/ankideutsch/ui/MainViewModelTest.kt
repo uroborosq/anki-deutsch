@@ -457,6 +457,31 @@ class MainViewModelTest {
     }
 
     @Test
+    fun `a reverse question copied from the back follows a corrected back`() {
+        startAtInput("Quatsch")
+        vm.manual()
+        vm.save("Quatsch", "ерунда", "")
+
+        // Back had a typo; Translation still shows the copy and is left alone.
+        vm.edit()
+        vm.save("Quatsch", "ерунда, чушь", "ерунда")
+
+        assertEquals("ерунда, чушь", (screen as Screen.Preview).card.translation)
+    }
+
+    @Test
+    fun `a reverse question of its own survives a corrected back`() {
+        startAtPreview()
+        vm.edit()
+        vm.save("das Obst", "фрукты\nPlural: —", "фрукты")
+
+        vm.edit()
+        vm.save("das Obst", "фрукты, плоды\nPlural: —", "фрукты")
+
+        assertEquals("фрукты", (screen as Screen.Preview).card.translation)
+    }
+
+    @Test
     fun `a manual card keeps a typed translation`() {
         startAtInput("Quatsch")
         vm.manual()

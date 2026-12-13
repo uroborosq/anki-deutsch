@@ -176,7 +176,10 @@ func (a *Adapter) FindIncomplete(ctx context.Context, deck flashcard.DeckName) (
 }
 
 // Update overwrites the given fields of the note with id, one bridge call per
-// field, in field-name order so behavior is deterministic.
+// field, in field-name order so behavior is deterministic — except that Back
+// goes last. The calls are not atomic, and a note is incomplete only while its
+// Back is blank: were Back written first and a later field to fail, the note
+// would never be scanned again and stay without that field.
 func (a *Adapter) Update(ctx context.Context, id uint64, fields map[string]string) error {
 	if id == 0 || id > math.MaxInt64 {
 		return fmt.Errorf("ankidroid: update: note id %d out of range", id)
@@ -187,7 +190,13 @@ func (a *Adapter) Update(ctx context.Context, id uint64, fields map[string]strin
 		names = append(names, name)
 	}
 
-	sort.Strings(names)
+	sort.Slice(names, func(i, j int) bool {
+		if back := names[i] == flashcard.FieldBack; back != (names[j] == flashcard.FieldBack) {
+			return !back
+		}
+
+		return names[i] < names[j]
+	})
 
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {

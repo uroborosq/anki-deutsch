@@ -163,16 +163,34 @@ func TestFindIncompleteRejectsInvalidID(t *testing.T) {
 	}
 }
 
-func TestUpdateSortsFields(t *testing.T) {
+// A note counts as incomplete while its Back is blank, so Back goes last: if
+// an earlier field fails, the note stays incomplete and the next scan picks it
+// up again instead of leaving it without its reverse card for good.
+func TestUpdateWritesBackLast(t *testing.T) {
 	store := &fakeStore{}
 	a := ankidroid.NewAdapter(store)
 
-	err := a.Update(context.Background(), 7, map[string]string{"Front": "f", "Back": "b"})
+	err := a.Update(context.Background(), 7, map[string]string{"Back": "b", "Translation": "t", "Front": "f"})
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 
-	want := []string{"7:Back=b", "7:Front=f"}
+	want := []string{"7:Front=f", "7:Translation=t", "7:Back=b"}
+	if !reflect.DeepEqual(store.updated, want) {
+		t.Fatalf("updated = %q, want %q", store.updated, want)
+	}
+}
+
+func TestUpdateSortsFields(t *testing.T) {
+	store := &fakeStore{}
+	a := ankidroid.NewAdapter(store)
+
+	err := a.Update(context.Background(), 7, map[string]string{"Front": "f", "Extra": "e"})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	want := []string{"7:Extra=e", "7:Front=f"}
 	if !reflect.DeepEqual(store.updated, want) {
 		t.Fatalf("updated = %q, want %q", store.updated, want)
 	}

@@ -273,6 +273,28 @@ class AnkiDroidBridgeTest {
     }
 
     @Test
+    fun `updateField fails when the note type cannot be read`() {
+        // Not "field missing": reporting the note as updated would be a lie.
+        store.notes[7L] = NoteRow(7L, 404L, listOf("w", ""), emptyList())
+
+        val e = assertThrows(BridgeException::class.java) { bridge.updateField(7L, "Back", "x") }
+
+        assertEquals("note type of note 7 not found", e.message)
+        assertTrue(store.updated.isEmpty())
+    }
+
+    @Test
+    fun `addNote does not create a twin when the note type cannot be read`() {
+        store.modelMap[200L] = "anki-deutsch" // listed, but its fields are unknown
+
+        val e = assertThrows(BridgeException::class.java) { add() }
+
+        assertEquals("note type \"anki-deutsch\" (200) cannot be read", e.message)
+        assertTrue(store.createdModels.isEmpty())
+        assertTrue(store.added.isEmpty())
+    }
+
+    @Test
     fun `updateField skips a field the note type lacks`() {
         // A scan proposes Translation for every note; a Basic note has none.
         store.notes[7L] = NoteRow(7L, 100L, listOf("w", ""), emptyList())
