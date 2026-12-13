@@ -83,6 +83,10 @@ func (m *Model) keyAction(msg tea.KeyMsg) (action, bool) {
 	return actNone, false
 }
 
+// editFocusActions are the focus actions of the editor fields, indexed by
+// editFocus, in tab order.
+var editFocusActions = [...]action{actFocusFront, actFocusBack, actFocusTranslation}
+
 // editKeyAction maps editor keys; everything else is typed into the focused field.
 func (m *Model) editKeyAction(key string) (action, bool) {
 	switch key {
@@ -90,15 +94,14 @@ func (m *Model) editKeyAction(key string) (action, bool) {
 		return actBack, true
 	case "ctrl+s":
 		return actSave, true
-	case "tab", "shift+tab":
-		if m.editFocus == 0 {
-			return actFocusBack, true
-		}
-
-		return actFocusFront, true
+	case "tab":
+		return editFocusActions[(m.editFocus+1)%len(editFocusActions)], true
+	case "shift+tab":
+		return editFocusActions[(m.editFocus+len(editFocusActions)-1)%len(editFocusActions)], true
 	case "enter":
 		// Enter in the single-line Front field moves on to Back; in Back it is
-		// a newline and is forwarded to the textarea.
+		// a newline and is forwarded to the textarea; in Translation it does
+		// nothing.
 		if m.editFocus == 0 {
 			return actFocusBack, true
 		}
@@ -126,9 +129,12 @@ func (m *Model) forwardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.moveVariantCursor(1)
 		}
 	case stateAddEdit:
-		if m.editFocus == 0 {
+		switch m.editFocus {
+		case 0:
 			m.editFront, cmd = m.editFront.Update(msg)
-		} else {
+		case 2:
+			m.editTranslation, cmd = m.editTranslation.Update(msg)
+		default:
 			m.editBack, cmd = m.editBack.Update(msg)
 		}
 	case stateScanList:

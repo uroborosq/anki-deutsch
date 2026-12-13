@@ -101,14 +101,16 @@ type Model struct {
 	variantCursor  int
 	batch          []addResult
 
-	// add edit: Front is a single line, Back is multi-line. editFocus is 0 for
-	// the Front field, 1 for the Back field. manualEdit is true when the editor
+	// add edit: Front is a single line, Back is multi-line, Translation (the
+	// question of the reverse card) is a single line. editFocus is 0 for the
+	// Front field, 1 for Back, 2 for Translation. manualEdit is true when the editor
 	// was opened directly from the input screen (ctrl+e) rather than from a
 	// preview, so esc returns to the input instead of a non-existent preview.
-	editFront  textinput.Model
-	editBack   textarea.Model
-	editFocus  int
-	manualEdit bool
+	editFront       textinput.Model
+	editBack        textarea.Model
+	editTranslation textinput.Model
+	editFocus       int
+	manualEdit      bool
 	// variantEdit is true when the editor edits the variant under the cursor,
 	// so save and esc return to the variants screen.
 	variantEdit bool
@@ -148,6 +150,10 @@ func New(svc usecase.Service, defaultDeck string) *Model {
 	editBack.ShowLineNumbers = false
 	editBack.CharLimit = 2048
 
+	editTranslation := textinput.New()
+	editTranslation.Prompt = "› "
+	editTranslation.CharLimit = 256
+
 	delegate := list.NewDefaultDelegate()
 	delegate.Styles.SelectedTitle = st.Selected
 	delegate.Styles.SelectedDesc = st.Faint
@@ -171,17 +177,18 @@ func New(svc usecase.Service, defaultDeck string) *Model {
 	modeList.Styles.Title = st.Title
 
 	m := &Model{
-		svc:           svc,
-		styles:        st,
-		zones:         zones,
-		input:         ti,
-		spinner:       sp,
-		deckList:      deckList,
-		modeList:      modeList,
-		compHighlight: noHighlight,
-		editFront:     editFront,
-		editBack:      editBack,
-		selected:      map[int]bool{},
+		svc:             svc,
+		styles:          st,
+		zones:           zones,
+		input:           ti,
+		spinner:         sp,
+		deckList:        deckList,
+		modeList:        modeList,
+		compHighlight:   noHighlight,
+		editFront:       editFront,
+		editBack:        editBack,
+		editTranslation: editTranslation,
+		selected:        map[int]bool{},
 	}
 
 	if defaultDeck != "" {
@@ -360,6 +367,7 @@ func (m *Model) enterEdit() (tea.Model, tea.Cmd) {
 
 	m.editFront.SetValue(note.Front)
 	m.editBack.SetValue(note.Back)
+	m.editTranslation.SetValue(note.Translation)
 	m.editFocus = 0
 	m.manualEdit = false
 	m.state = stateAddEdit
@@ -380,6 +388,7 @@ func (m *Model) enterManualEdit(lemma string) (tea.Model, tea.Cmd) {
 	m.input.Blur()
 	m.editFront.SetValue(lemma)
 	m.editBack.SetValue("")
+	m.editTranslation.SetValue("")
 	m.editFocus = 1 // focus the Back field — the Front is already the word
 	m.manualEdit = true
 	m.variantEdit = false
@@ -388,17 +397,25 @@ func (m *Model) enterManualEdit(lemma string) (tea.Model, tea.Cmd) {
 	return m, m.focusEditField()
 }
 
-// focusEditField focuses the field named by editFocus and blurs the other,
+// focusEditField focuses the field named by editFocus and blurs the others,
 // returning the focused field's cursor-blink command.
 func (m *Model) focusEditField() tea.Cmd {
-	if m.editFocus == 0 {
-		m.editBack.Blur()
+	m.blurEditFields()
+
+	switch m.editFocus {
+	case 0:
 		return m.editFront.Focus()
+	case 2:
+		return m.editTranslation.Focus()
+	default:
+		return m.editBack.Focus()
 	}
+}
 
+func (m *Model) blurEditFields() {
 	m.editFront.Blur()
-
-	return m.editBack.Focus()
+	m.editBack.Blur()
+	m.editTranslation.Blur()
 }
 
 // chosenSuggestions returns the selected, non-skipped suggestions to apply.
@@ -443,8 +460,9 @@ func (m *Model) setSuggestions(suggestions []deckbuilder.Suggestion) {
 
 // editorChrome counts the rows of the editor besides the Back textarea and the
 // footer: the title, the deck line, a blank line, the Front label, the Front
-// input, a blank line, the Back label and the blank line before the footer.
-const editorChrome = 8
+// input, a blank line, the Back label, a blank line, the Translation label,
+// the Translation input and the blank line before the footer.
+const editorChrome = 11
 
 // setSize keeps the embedded components sized to the window.
 func (m *Model) setSize(w, h int) {
@@ -456,6 +474,7 @@ func (m *Model) setSize(w, h int) {
 	if iw > 0 {
 		m.input.Width = iw
 		m.editFront.Width = iw
+		m.editTranslation.Width = iw
 	}
 
 	if tw := w - 4; tw > 0 {
@@ -587,6 +606,24 @@ func (m *Model) viewAddPreview() string {
 		b.WriteString("\n")
 	}
 
+	// The question of the reverse (Russian to German) card; a dash when the
+	// note will have none.
+	reverse := m.previewNote.Translation
+	if reverse == "" {
+		reverse = "—"
+	}
+
+	b.WriteString(m.styles.Faint.Render("Reverse: "))
+
+	for i, line := range strings.Split(reverse, "\n") {
+		if i > 0 {
+			b.WriteString("         ")
+		}
+
+		b.WriteString(m.styles.Item.Render(line))
+		b.WriteString("\n")
+	}
+
 	if len(m.previewNote.Tags) > 0 {
 		b.WriteString(m.styles.Faint.Render("tags   " + strings.Join(m.previewNote.Tags, ", ")))
 		b.WriteString("\n")
@@ -598,7 +635,7 @@ func (m *Model) viewAddPreview() string {
 	return b.String()
 }
 
-// viewAddEdit renders the Front/Back editor opened from the preview.
+// viewAddEdit renders the Front/Back/Translation editor opened from the preview.
 func (m *Model) viewAddEdit() string {
 	var b strings.Builder
 	b.WriteString(m.styles.Title.Render(" Edit "))
@@ -614,6 +651,11 @@ func (m *Model) viewAddEdit() string {
 	b.WriteString(m.zones.Mark(zoneFieldBackLabel, m.fieldLabel("Back", m.editFocus == 1)))
 	b.WriteString("\n")
 	b.WriteString(m.zones.Mark(zoneFieldBack, m.editBack.View()))
+	b.WriteString("\n\n")
+
+	b.WriteString(m.zones.Mark(zoneFieldTranslationLabel, m.fieldLabel("Translation", m.editFocus == 2)))
+	b.WriteString("\n")
+	b.WriteString(m.zones.Mark(zoneFieldTranslation, m.editTranslation.View()))
 	b.WriteString("\n\n")
 
 	b.WriteString(m.renderButtons(m.buttons()))

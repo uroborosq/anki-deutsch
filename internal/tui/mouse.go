@@ -12,6 +12,9 @@ const (
 	zoneFieldBack       = "field-back"
 	zoneFieldFrontLabel = "field-front-label"
 	zoneFieldBackLabel  = "field-back-label"
+
+	zoneFieldTranslation      = "field-translation"
+	zoneFieldTranslationLabel = "field-translation-label"
 )
 
 // target is what a tap at a cell activates: the zone it hit and the action.
@@ -118,6 +121,10 @@ func (m *Model) hitTest(msg tea.MouseMsg) (target, bool) {
 			return target{zone: zoneFieldBackLabel, act: actFocusBack}, true
 		case m.zones.Get(zoneFieldBack).InBounds(msg):
 			return target{zone: zoneFieldBack, act: actFocusBack}, true
+		case m.zones.Get(zoneFieldTranslationLabel).InBounds(msg):
+			return target{zone: zoneFieldTranslationLabel, act: actFocusTranslation}, true
+		case m.zones.Get(zoneFieldTranslation).InBounds(msg):
+			return target{zone: zoneFieldTranslation, act: actFocusTranslation}, true
 		}
 	default:
 	}

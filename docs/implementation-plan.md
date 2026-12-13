@@ -386,7 +386,7 @@ table-тестами на этих фейках.
   если зоны нажатия и отпускания различаются, ничего не происходит. Отпускание без
   нажатия засчитывается. Проверяются кнопки текущего экрана, затем только видимые
   строки списков (`deck-row-<i>`, `mode-row-<i>` — текущая страница; `scan-row-<i>` —
-  окно) и поля редактора (`field-front`, `field-back`); колесо двигает курсор.
+  окно) и поля редактора (`field-front`, `field-back`, `field-translation`); колесо двигает курсор.
 - `lists.go` — `zoneDelegate` (обёртка над `list.DefaultDelegate`: строка дополняется
   до ширины списка и помечается зоной, поэтому тапается вся строка), `pageButtons`,
   листание (`page`) и прокрутка (`scroll`).
@@ -471,7 +471,7 @@ Back, Quit; дополнения — Prev, Next, Apply с самым широк�
 `addBatchDoneMsg{[]addResult}`, `scanDoneMsg{[]Suggestion}`, `scanErrMsg{error}`,
 `applyDoneMsg{updated, failed int}`, `applyErrMsg{error}`.
 
-Редактор: заголовок и поле каждого из Front/Back — отдельные зоны (`field-front-label`, `field-front`, `field-back-label`, `field-back`), чтобы видимое поле тапалось даже при обрезанном заголовке. Высота textarea Back в `setSize` — `clamp(h - editorChrome - footer, 2, 6)`, при неизвестной высоте 6.
+Редактор: три поля — Front (`textinput`), Back (`textarea`), Translation (`textinput`), `editFocus` 0/1/2, действия `actFocusFront`/`actFocusBack`/`actFocusTranslation`. При сохранении `Translation` обрезается по краям; у ручной карточки (`manualEdit`) пустой `Translation` заменяется на Back. Заголовок и поле каждого из трёх — отдельные зоны (`field-front-label`, `field-front`, `field-back-label`, `field-back`, `field-translation-label`, `field-translation`), чтобы видимое поле тапалось даже при обрезанном заголовке. Высота textarea Back в `setSize` — `clamp(h - editorChrome - footer, 2, 6)` (`editorChrome` = 11 строк), при неизвестной высоте 6.
 
 **Правило:** все HTTP-вызовы — только внутри `tea.Cmd`, возвращающих `tea.Msg`.
 В `Update` никаких синхронных сетевых вызовов, иначе UI зависает.

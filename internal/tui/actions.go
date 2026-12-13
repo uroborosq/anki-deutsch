@@ -14,25 +14,26 @@ import (
 type action int
 
 const (
-	actNone       action = iota
-	actSelect            // confirm the highlighted deck/mode list item
-	actBack              // go back / cancel on the current screen
-	actQuit              // leave the program
-	actLookup            // look the typed word up in the dictionary
-	actManual            // skip the dictionary and edit a blank card
-	actClear             // clear the word input
-	actAdd               // write the previewed note to Anki
-	actEdit              // open the editor seeded from the preview
-	actSave              // commit the editor back into the preview
-	actFocusFront        // focus the Front field of the editor
-	actFocusBack         // focus the Back field of the editor
-	actNextWord          // leave the result screen for the next word
-	actToggle            // toggle the suggestion or variant under the cursor
-	actVariant           // switch the suggestion under the cursor to its next variant
-	actApply             // apply the selected suggestions
-	actMenu              // return from the scan summary to the mode picker
-	actPrevPage          // previous page of the active list
-	actNextPage          // next page of the active list
+	actNone             action = iota
+	actSelect                  // confirm the highlighted deck/mode list item
+	actBack                    // go back / cancel on the current screen
+	actQuit                    // leave the program
+	actLookup                  // look the typed word up in the dictionary
+	actManual                  // skip the dictionary and edit a blank card
+	actClear                   // clear the word input
+	actAdd                     // write the previewed note to Anki
+	actEdit                    // open the editor seeded from the preview
+	actSave                    // commit the editor back into the preview
+	actFocusFront              // focus the Front field of the editor
+	actFocusBack               // focus the Back field of the editor
+	actFocusTranslation        // focus the Translation field of the editor
+	actNextWord                // leave the result screen for the next word
+	actToggle                  // toggle the suggestion or variant under the cursor
+	actVariant                 // switch the suggestion under the cursor to its next variant
+	actApply                   // apply the selected suggestions
+	actMenu                    // return from the scan summary to the mode picker
+	actPrevPage                // previous page of the active list
+	actNextPage                // next page of the active list
 )
 
 // do executes an action on the current screen. Callers pass actions valid for
@@ -82,6 +83,9 @@ func (m *Model) do(act action) (tea.Model, tea.Cmd) {
 		return m, m.focusEditField()
 	case actFocusBack:
 		m.editFocus = 1
+		return m, m.focusEditField()
+	case actFocusTranslation:
+		m.editFocus = 2
 		return m, m.focusEditField()
 	case actNextWord:
 		// On failure (e.g. the word was not found, or any selected variant was
@@ -151,8 +155,7 @@ func (m *Model) back() (tea.Model, tea.Cmd) {
 		// Discard the preview but keep the word so it can be corrected.
 		return m.returnToInput(true)
 	case stateAddEdit:
-		m.editFront.Blur()
-		m.editBack.Blur()
+		m.blurEditFields()
 
 		// Manual entry has no preview to fall back to — go straight back to the
 		// word input, keeping the typed word so it can be retried.
@@ -203,8 +206,16 @@ func (m *Model) saveEdit() (tea.Model, tea.Cmd) {
 
 	note.Front = strings.TrimSpace(m.editFront.Value())
 	note.Back = strings.TrimRight(m.editBack.Value(), "\n")
-	m.editFront.Blur()
-	m.editBack.Blur()
+	note.Translation = strings.TrimSpace(m.editTranslation.Value())
+
+	// A hand-written Back is the translation itself, so it doubles as the
+	// reverse question unless the user typed a different one. A dictionary
+	// card left without a Translation stays without a reverse card.
+	if m.manualEdit && note.Translation == "" {
+		note.Translation = note.Back
+	}
+
+	m.blurEditFields()
 
 	return m, nil
 }
