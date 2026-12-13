@@ -20,7 +20,17 @@ class ContentProviderStore(context: Context) : AnkiStore {
 
     override fun fieldNames(modelId: Long): List<String>? = api.getFieldList(modelId)?.toList()
 
-    override fun addBasicModel(name: String): Long = api.addNewBasicModel(name) ?: noAnswer("new note type")
+    override fun addModel(spec: NoteTypeSpec): Long =
+        api.addNewCustomModel(
+            spec.name,
+            spec.fields.toTypedArray(),
+            spec.templates.map { it.name }.toTypedArray(),
+            spec.templates.map { it.question }.toTypedArray(),
+            spec.templates.map { it.answer }.toTypedArray(),
+            spec.css,
+            null, // no default deck: notes are added to the deck the user picked
+            null, // sort by the first field
+        ) ?: noAnswer("new note type")
 
     override fun hasDuplicate(modelId: Long, firstField: String): Boolean =
         !api.findDuplicateNotes(modelId, firstField).isNullOrEmpty()

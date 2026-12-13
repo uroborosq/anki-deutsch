@@ -6,6 +6,15 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** The note type as the Go core sends it with every add. */
+private const val TYPE =
+    """{"name":"anki-deutsch","fields":["Front","Back","Translation"],""" +
+        """"templates":[{"name":"Deutsch → Russisch","question":"{{Front}}","answer":"{{Back}}"},""" +
+        """{"name":"Russisch → Deutsch","question":"{{Translation}}","answer":"{{Front}}"}],""" +
+        """"css":".card {}"}"""
+
+private val OWN_FIELDS = listOf("Front", "Back", "Translation")
+
 private class FakeStore : AnkiStore {
     val deckMap = mutableMapOf(1L to "Default", 10L to "Deutsch::A1")
     val modelMap = mutableMapOf(100L to "Basic")
@@ -17,7 +26,8 @@ private class FakeStore : AnkiStore {
 
     val added = mutableListOf<Added>()
     val updated = mutableListOf<Pair<Long, List<String>>>()
-    val createdModels = mutableListOf<String>()
+    val createdModels = mutableListOf<NoteTypeSpec>()
+    var modelsFail = false
     val searches = mutableListOf<String>()
     var modelsCalls = 0
     var fieldNamesCalls = 0
@@ -26,6 +36,7 @@ private class FakeStore : AnkiStore {
 
     override fun models(): Map<Long, String> {
         modelsCalls++
+        if (modelsFail) throw IllegalStateException("AnkiDroid did not answer (note types)")
         return modelMap
     }
 
@@ -34,11 +45,11 @@ private class FakeStore : AnkiStore {
         return fields[modelId]
     }
 
-    override fun addBasicModel(name: String): Long {
-        createdModels += name
+    override fun addModel(spec: NoteTypeSpec): Long {
+        createdModels += spec
         val id = 900L + createdModels.size
-        modelMap[id] = name
-        fields[id] = listOf("Front", "Back")
+        modelMap[id] = spec.name
+        fields[id] = spec.fields
         return id
     }
 
@@ -74,66 +85,124 @@ class AnkiDroidBridgeTest {
         assertEquals(listOf("arbeit", "Default", "Deutsch::A1"), List(names.length()) { names.getString(it) })
     }
 
-    @Test
-    fun `addNote uses Basic and places fields by name`() {
-        store.fields[100L] = listOf("Back", "Front")
+    /** An anki-deutsch note type that is already in AnkiDroid. */
+    private fun ownType(id: Long, fields: List<String> = OWN_FIELDS) {
+        store.modelMap[id] = "anki-deutsch"
+        store.fields[id] = fields
+    }
 
-        val id = bridge.addNote("Deutsch::A1", "das Obst", "фрукты", "german auto")
+    private fun add(deck: String = "Default", front: String = "w", back: String = "t", translation: String = "r") =
+        bridge.addNote(deck, TYPE, front, back, translation, "german auto")
+
+    @Test
+    fun `addNote creates the note type from the spec`() {
+        val id = add("Deutsch::A1", "das Obst", "фрукты\nPlural: —", "фрукты")
 
         assertEquals(5001L, id)
+        assertEquals(listOf(decodeNoteType(TYPE)), store.createdModels)
+        // The stock Basic type is there, but new notes never go into it.
         assertEquals(
-            listOf(FakeStore.Added(100L, 10L, listOf("фрукты", "das Obst"), listOf("german", "auto"))),
+            listOf(
+                FakeStore.Added(901L, 10L, listOf("das Obst", "фрукты\nPlural: —", "фрукты"), listOf("german", "auto")),
+            ),
             store.added,
         )
     }
 
     @Test
+    fun `addNote reuses a note type with the fields and places them by name`() {
+        ownType(200L, listOf("Translation", "Extra", "Back", "Front"))
+
+        add(front = "das Obst", back = "фрукты", translation = "плоды")
+
+        assertTrue(store.createdModels.isEmpty())
+        assertEquals(200L, store.added.single().modelId)
+        assertEquals(listOf("плоды", "", "фрукты", "das Obst"), store.added.single().fields)
+    }
+
+    @Test
+    fun `addNote stores an empty translation`() {
+        ownType(200L)
+
+        add(front = "das Haus", back = "Plural: die Häuser", translation = "")
+
+        assertEquals(listOf("das Haus", "Plural: die Häuser", ""), store.added.single().fields)
+    }
+
+    @Test
+    fun `addNote picks the lowest id among same-named types with the fields`() {
+        // After a sync that merged two devices' types AnkiDroid may list both.
+        ownType(300L)
+        ownType(200L)
+        ownType(150L, listOf("Front", "Back"))
+
+        add()
+
+        assertEquals(200L, store.added.single().modelId)
+        assertTrue(store.createdModels.isEmpty())
+    }
+
+    @Test
+    fun `addNote refuses a note type lacking a field`() {
+        ownType(200L, listOf("Front", "Back"))
+
+        val e = assertThrows(BridgeException::class.java) { add() }
+
+        assertEquals("note type \"anki-deutsch\" lacks field \"Translation\"", e.message)
+        // The user's type is not altered, no twin is created, nothing is added.
+        assertTrue(store.createdModels.isEmpty())
+        assertTrue(store.added.isEmpty())
+    }
+
+    @Test
     fun `addNote fails for an unknown deck`() {
-        val e = assertThrows(BridgeException::class.java) { bridge.addNote("Nope", "w", "t", "") }
+        val e = assertThrows(BridgeException::class.java) { add(deck = "Nope") }
 
         assertEquals("deck \"Nope\" not found in AnkiDroid", e.message)
         assertTrue(store.added.isEmpty())
     }
 
     @Test
-    fun `addNote skips a Basic model without Front and Back and creates its own`() {
-        store.fields[100L] = listOf("Вопрос", "Ответ")
-
-        bridge.addNote("Default", "w", "t", "")
-
-        assertEquals(listOf("Basic (anki-deutsch)"), store.createdModels)
-        assertEquals(901L, store.added.single().modelId)
-    }
-
-    @Test
-    fun `addNote reuses its own model when it exists`() {
-        store.modelMap.clear()
-        store.modelMap[200L] = "Basic (anki-deutsch)"
-        store.fields[200L] = listOf("Front", "Back")
-
-        bridge.addNote("Default", "w", "t", "")
-
-        assertTrue(store.createdModels.isEmpty())
-        assertEquals(200L, store.added.single().modelId)
-    }
-
-    @Test
     fun `addNote refuses a duplicate`() {
         store.duplicates += "das Obst"
 
-        val e = assertThrows(BridgeException::class.java) { bridge.addNote("Default", "das Obst", "t", "") }
+        val e = assertThrows(BridgeException::class.java) { add(front = "das Obst") }
 
         assertEquals("\"das Obst\" is already in AnkiDroid", e.message)
         assertTrue(store.added.isEmpty())
     }
 
     @Test
-    fun `addNote resolves the model only once`() {
-        bridge.addNote("Default", "a", "t", "")
-        bridge.addNote("Default", "b", "t", "")
+    fun `addNote resolves the note type only once`() {
+        add(front = "a")
+        add(front = "b")
 
         assertEquals(1, store.modelsCalls)
+        assertEquals(1, store.createdModels.size)
         assertEquals(2, store.added.size)
+    }
+
+    @Test
+    fun `addNote checks the note type again after a failure`() {
+        store.modelsFail = true
+        assertThrows(IllegalStateException::class.java) { add() }
+
+        store.modelsFail = false
+        add()
+
+        assertEquals(1, store.added.size)
+    }
+
+    @Test
+    fun `findNotes carries the translation of types that have one`() {
+        ownType(200L)
+        store.notes[7L] = NoteRow(7L, 200L, listOf("das Obst", "", "моё"), emptyList())
+        store.notes[8L] = NoteRow(8L, 100L, listOf("das Haus", ""), emptyList())
+
+        val json = JSONArray(bridge.findNotes("Default"))
+
+        assertEquals("моё", json.getJSONObject(0).getString("translation"))
+        assertEquals("", json.getJSONObject(1).getString("translation"))
     }
 
     @Test
@@ -204,12 +273,12 @@ class AnkiDroidBridgeTest {
     }
 
     @Test
-    fun `updateField fails for an unknown field`() {
+    fun `updateField skips a field the note type lacks`() {
+        // A scan proposes Translation for every note; a Basic note has none.
         store.notes[7L] = NoteRow(7L, 100L, listOf("w", ""), emptyList())
 
-        val e = assertThrows(BridgeException::class.java) { bridge.updateField(7L, "Text", "x") }
+        bridge.updateField(7L, "Translation", "x")
 
-        assertEquals("note 7 has no field \"Text\"", e.message)
         assertTrue(store.updated.isEmpty())
     }
 }

@@ -20,14 +20,18 @@ class AnkiDroidBridge(private val store: AnkiStore) {
     fun deckNames(): String =
         encodeStrings(store.decks().values.sortedWith(String.CASE_INSENSITIVE_ORDER))
 
-    /** Creates a Front/Back note in [deck]; [tags] is space-separated. */
-    fun addNote(deck: String, front: String, back: String, tags: String): Long {
+    /**
+     * Creates a note in [deck] with the note type [noteType] (the JSON the Go
+     * core sends, see [decodeNoteType]); [tags] is space-separated. An empty
+     * [translation] is stored as is: Anki then makes no reverse card.
+     */
+    fun addNote(deck: String, noteType: String, front: String, back: String, translation: String, tags: String): Long {
         val deckId = store.decks().entries.firstOrNull { it.value == deck }?.key
             ?: throw BridgeException("deck \"$deck\" not found in AnkiDroid")
 
-        val model = noteModel()
-        val fields = placeFields(model.fieldNames, front, back)
-            ?: throw BridgeException("note type ${model.id} has no Front and Back fields")
+        val model = noteModel(decodeNoteType(noteType))
+        val fields = placeFields(model.fieldNames, mapOf(FRONT to front, BACK to back, TRANSLATION to translation))
+            ?: throw BridgeException("note type ${model.id} has no Front, Back and Translation fields")
 
         // Anki's duplicate check looks at the first field only, so it is only
         // meaningful when that field is Front.
@@ -48,11 +52,14 @@ class AnkiDroidBridge(private val store: AnkiStore) {
             val backAt = names.indexOf(BACK)
             // Other note types (cloze, localized "Basic") cannot be filled in.
             if (frontAt < 0 || backAt < 0) return@mapNotNull null
+            // Only the app's own note type has it; -1 reads as empty.
+            val translationAt = names.indexOf(TRANSLATION)
 
             NoteJson(
                 id = row.id,
                 front = row.fields.getOrElse(frontAt) { "" },
                 back = row.fields.getOrElse(backAt) { "" },
+                translation = row.fields.getOrElse(translationAt) { "" },
                 tags = row.tags,
             )
         }
@@ -60,44 +67,43 @@ class AnkiDroidBridge(private val store: AnkiStore) {
         return encodeNotes(notes)
     }
 
-    /** Overwrites one named field of a note, leaving the others as they are. */
+    /**
+     * Overwrites one named field of a note, leaving the others as they are. A
+     * field the note's type lacks is skipped: a scan proposes a Translation for
+     * every note, and the older Front/Back types have nowhere to put it.
+     */
     fun updateField(noteId: Long, field: String, value: String) {
         val note = store.note(noteId) ?: throw BridgeException("note $noteId not found")
         val fields = store.fieldNames(note.modelId)?.let { replaceField(it, note.fields, field, value) }
-            ?: throw BridgeException("note $noteId has no field \"$field\"")
+            ?: return
 
         store.updateFields(noteId, fields)
     }
 
     /**
-     * The note type new notes are created with: "Basic" when it has Front and
-     * Back fields, else our own. AnkiDroid localizes the stock note types (and
-     * their field names), so on a non-English install "Basic" may not qualify;
-     * then a dedicated type is created once.
+     * The note type new notes are created with: the one named as [spec] says
+     * that has all of its fields, created from [spec] when there is none of
+     * that name. A same-named type without the fields is the user's own and is
+     * neither altered nor shadowed by a twin; the add is refused instead.
+     *
+     * After a sync that merged the types two devices created independently,
+     * several may carry the name: the lowest id wins, so every device picks
+     * the same one. Only success is cached, so a failure is checked again.
      */
-    private fun noteModel(): Model = synchronized(lock) {
+    private fun noteModel(spec: NoteTypeSpec): Model = synchronized(lock) {
         noteModel?.let { return it }
 
-        val models = store.models()
-        val found = PREFERRED_MODELS.firstNotNullOfOrNull { name ->
-            models.entries
-                .filter { it.value == name }
-                .firstNotNullOfOrNull { (id, _) ->
-                    store.fieldNames(id)?.takeIf { FRONT in it && BACK in it }?.let { Model(id, it) }
-                }
-        }
+        val candidates = store.models().filterValues { it == spec.name }.keys.sorted()
+            .mapNotNull { id -> store.fieldNames(id)?.let { Model(id, it) } }
 
-        val model = found ?: run {
-            val id = store.addBasicModel(OWN_MODEL)
-            Model(id, store.fieldNames(id) ?: listOf(FRONT, BACK))
-        }
+        val model = candidates.firstOrNull { it.fieldNames.containsAll(spec.fields) }
+            ?: candidates.firstOrNull()?.let { incomplete ->
+                val missing = spec.fields.first { it !in incomplete.fieldNames }
+                throw BridgeException("note type \"${spec.name}\" lacks field \"$missing\"")
+            }
+            ?: store.addModel(spec).let { id -> Model(id, store.fieldNames(id) ?: spec.fields) }
 
         noteModel = model
         model
-    }
-
-    companion object {
-        const val OWN_MODEL = "Basic (anki-deutsch)"
-        private val PREFERRED_MODELS = listOf("Basic", OWN_MODEL)
     }
 }

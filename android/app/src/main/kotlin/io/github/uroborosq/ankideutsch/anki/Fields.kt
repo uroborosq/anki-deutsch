@@ -9,6 +9,40 @@ import org.json.JSONObject
 const val FRONT = "Front"
 const val BACK = "Back"
 
+/** The question of the reverse card; only the app's own note type has it. */
+const val TRANSLATION = "Translation"
+
+/** One card a note type generates per note. */
+data class TemplateSpec(val name: String, val question: String, val answer: String)
+
+/**
+ * A note type as the Go core defines it (flashcard.DefaultNoteType): the app
+ * keeps no definition of its own, so desktop and Android cannot drift apart.
+ */
+data class NoteTypeSpec(
+    val name: String,
+    val fields: List<String>,
+    val templates: List<TemplateSpec>,
+    val css: String,
+)
+
+/** Decodes the noteType argument of the bridge's AddNote. */
+fun decodeNoteType(json: String): NoteTypeSpec {
+    val obj = JSONObject(json)
+    val fields = obj.getJSONArray("fields")
+    val templates = obj.getJSONArray("templates")
+
+    return NoteTypeSpec(
+        name = obj.getString("name"),
+        fields = List(fields.length()) { fields.getString(it) },
+        templates = List(templates.length()) {
+            val t = templates.getJSONObject(it)
+            TemplateSpec(t.getString("name"), t.getString("question"), t.getString("answer"))
+        },
+        css = obj.getString("css"),
+    )
+}
+
 /** Anki joins a note's fields into one column with the unit separator. */
 private const val FIELD_SEPARATOR = '\u001f'
 
@@ -30,21 +64,14 @@ fun deckQuery(deck: String): String =
     "deck:\"" + deck.replace(Regex("[\\\\\"*_]")) { "\\" + it.value } + "\""
 
 /**
- * Field values for a new note of a model with [fieldNames]: empty except at
- * the Front/Back positions. Null when the model lacks either field.
+ * Field values for a new note of a model with [fieldNames]: [values] at the
+ * positions of their field names, empty elsewhere. Null when the model lacks
+ * one of the named fields.
  */
-fun placeFields(fieldNames: List<String>, front: String, back: String): List<String>? {
-    val frontAt = fieldNames.indexOf(FRONT)
-    val backAt = fieldNames.indexOf(BACK)
-    if (frontAt < 0 || backAt < 0) return null
+fun placeFields(fieldNames: List<String>, values: Map<String, String>): List<String>? {
+    if (!fieldNames.containsAll(values.keys)) return null
 
-    return List(fieldNames.size) { i ->
-        when (i) {
-            frontAt -> front
-            backAt -> back
-            else -> ""
-        }
-    }
+    return fieldNames.map { values[it].orEmpty() }
 }
 
 /**
@@ -67,7 +94,13 @@ fun encodeStrings(items: List<String>): String {
 }
 
 /** One element of the FindNotes JSON array. */
-data class NoteJson(val id: Long, val front: String, val back: String, val tags: List<String>)
+data class NoteJson(
+    val id: Long,
+    val front: String,
+    val back: String,
+    val translation: String,
+    val tags: List<String>,
+)
 
 fun encodeNotes(notes: List<NoteJson>): String {
     val array = JSONArray()
@@ -79,6 +112,7 @@ fun encodeNotes(notes: List<NoteJson>): String {
                 .put("id", note.id)
                 .put("front", note.front)
                 .put("back", note.back)
+                .put("translation", note.translation)
                 .put("tags", tags),
         )
     }

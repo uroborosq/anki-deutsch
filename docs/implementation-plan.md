@@ -602,11 +602,16 @@ android/app/src/main/kotlin/io/github/uroborosq/ankideutsch/
 - Разрешение `com.ichi2.anki.permission.READ_WRITE_DATABASE` (runtime-запрос) и
   блок `<queries>` в манифесте (видимость пакета AnkiDroid на Android 11+).
 - `DeckNames` — `getDeckList()`, имена отсортированы без учёта регистра.
-- `AddNote` — deck ищется по точному имени. **Тип заметки**: `Basic`, если у него есть
-  поля `Front` и `Back`; иначе собственный `Basic (anki-deutsch)`, который создаётся
-  один раз через `addNewBasicModel` (в локализованном AnkiDroid штатный тип и его
-  поля называются иначе). В `AddContentApi` нет `findModelIdByName` — тип ищется по
-  имени в `getModelList()`. Позиции полей — по `getFieldList(modelId)`. Дубликаты
+- `AddNote(deck, noteType, front, back, translation, tags)` — deck ищется по точному
+  имени. **Тип заметки** приходит из Go строкой JSON (`flashcard.DefaultNoteType()`:
+  `{"name","fields","templates":[{"name","question","answer"}],"css"}`), в Kotlin
+  своего определения нет. В `AddContentApi` нет `findModelIdByName` — тип ищется по
+  имени в `getModelList()`: среди типов с этим именем по возрастанию id берётся
+  первый, у которого есть все поля; если типа с таким именем нет — он создаётся
+  через `addNewCustomModel(name, fields, cards, qfmt, afmt, css, null, null)`; если
+  есть, но полей не хватает — ошибка `note type "anki-deutsch" lacks field "…"`
+  (чужой тип не меняем и двойника не создаём). Id кэшируется только при успехе.
+  Позиции полей — по `getFieldList(modelId)`. Дубликаты
   запрещены: если `Front` — первое поле и `findDuplicateNotes` что-то нашёл, ошибка
   «… is already in AnkiDroid».
 - `FindNotes` — query по `FlashCardsContract.Note.CONTENT_URI`, где `selection` —
@@ -616,6 +621,9 @@ android/app/src/main/kotlin/io/github/uroborosq/ankideutsch/
   AnkiDroid отдаёт `null`-курсором — это пустой список, не ошибка. Поля из `FLDS`
   (разделитель `\u001f`). Заметки, у типа которых нет `Front`/`Back` (cloze,
   локализованный Basic), пропускаются — дополнить их всё равно нельзя.
+- `FindNotes` отдаёт и `translation` (пусто, если у типа нет поля `Translation`).
+- `UpdateField` для поля, которого у типа заметки нет, ничего не делает (сканирование
+  предлагает `Translation` и заметкам старых типов).
 - `UpdateField` — чтение заметки + замена одного поля + `updateNoteFields` (API
   AnkiDroid принимает только полный массив полей), остальные поля сохраняются.
 

@@ -96,8 +96,14 @@ class GoCore(bridge: AnkiDroidBridge, dictPath: String) : Core {
     private class GoBridge(private val bridge: AnkiDroidBridge) : Bridge {
         override fun deckNames(): String = bridge.deckNames()
 
-        override fun addNote(deck: String, front: String, back: String, tags: String): Long =
-            bridge.addNote(deck, front, back, tags)
+        override fun addNote(
+            deck: String,
+            noteType: String,
+            front: String,
+            back: String,
+            translation: String,
+            tags: String,
+        ): Long = bridge.addNote(deck, noteType, front, back, translation, tags)
 
         override fun findNotes(deck: String): String = bridge.findNotes(deck)
 

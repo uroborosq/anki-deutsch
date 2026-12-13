@@ -19,8 +19,8 @@ interface AnkiStore {
     /** Field names of a note type, or null when it does not exist. */
     fun fieldNames(modelId: Long): List<String>?
 
-    /** Creates a note type with the fields Front and Back; returns its id. */
-    fun addBasicModel(name: String): Long
+    /** Creates a note type with the fields, cards and styling of [spec]; returns its id. */
+    fun addModel(spec: NoteTypeSpec): Long
 
     /** Whether a note of this type already has [firstField] as its first field. */
     fun hasDuplicate(modelId: Long, firstField: String): Boolean

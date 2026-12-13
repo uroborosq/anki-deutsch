@@ -35,10 +35,40 @@ class FieldsTest {
 
     @Test
     fun `placeFields puts values at the named positions`() =
-        assertEquals(listOf("", "w", "t"), placeFields(listOf("Extra", "Front", "Back"), "w", "t"))
+        assertEquals(
+            listOf("", "r", "w", "t"),
+            placeFields(
+                listOf("Extra", "Translation", "Front", "Back"),
+                mapOf("Front" to "w", "Back" to "t", "Translation" to "r"),
+            ),
+        )
 
     @Test
-    fun `placeFields is null without Back`() = assertNull(placeFields(listOf("Front", "Text"), "w", "t"))
+    fun `placeFields is null without one of the fields`() =
+        assertNull(placeFields(listOf("Front", "Text"), mapOf("Front" to "w", "Back" to "t")))
+
+    @Test
+    fun `decodeNoteType reads the shape the Go core sends`() {
+        val spec = decodeNoteType(
+            """{"name":"anki-deutsch","fields":["Front","Back","Translation"],
+               "templates":[{"name":"Deutsch → Russisch","question":"{{Front}}","answer":"{{Back}}"},
+                            {"name":"Russisch → Deutsch","question":"{{Translation}}","answer":"{{Front}}"}],
+               "css":".card { white-space: pre-wrap; }"}""",
+        )
+
+        assertEquals(
+            NoteTypeSpec(
+                name = "anki-deutsch",
+                fields = listOf("Front", "Back", "Translation"),
+                templates = listOf(
+                    TemplateSpec("Deutsch → Russisch", "{{Front}}", "{{Back}}"),
+                    TemplateSpec("Russisch → Deutsch", "{{Translation}}", "{{Front}}"),
+                ),
+                css = ".card { white-space: pre-wrap; }",
+            ),
+            spec,
+        )
+    }
 
     @Test
     fun `replaceField replaces one field and pads`() =
@@ -50,14 +80,15 @@ class FieldsTest {
 
     @Test
     fun `encodeNotes writes the bridge shape`() {
-        val json = JSONArray(encodeNotes(listOf(NoteJson(7, "das \"Obst\"", "", listOf("german")))))
+        val json = JSONArray(encodeNotes(listOf(NoteJson(7, "das \"Obst\"", "", "фрукты", listOf("german")))))
 
         assertEquals(1, json.length())
         val note = json.getJSONObject(0)
-        assertEquals(setOf("id", "front", "back", "tags"), note.keys().asSequence().toSet())
+        assertEquals(setOf("id", "front", "back", "translation", "tags"), note.keys().asSequence().toSet())
         assertEquals(7L, note.getLong("id"))
         assertEquals("das \"Obst\"", note.getString("front"))
         assertEquals("", note.getString("back"))
+        assertEquals("фрукты", note.getString("translation"))
         assertEquals(listOf("german"), strings(note.getJSONArray("tags")))
     }
 
