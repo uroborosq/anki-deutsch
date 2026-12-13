@@ -21,7 +21,9 @@ android {
     namespace = "io.github.uroborosq.ankideutsch"
     // Pinned to what the Arch SDK packages install into /opt/android-sdk, so
     // the build never tries to download SDK components into a root-owned dir.
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
     buildToolsVersion = "37.0.0"
 
     defaultConfig {

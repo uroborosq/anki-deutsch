@@ -142,7 +142,7 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 
 Toolchain: a JDK 17–21 for Gradle (`ANDROID_JAVA_HOME`, default
 `/usr/lib/jvm/java-21-openjdk`), Gradle itself (no wrapper is checked in), the
-Android SDK (platform 37, build-tools 37.0.0) and NDK with `ANDROID_HOME` and
+Android SDK (platform 37.2, build-tools 37.0.0) and NDK with `ANDROID_HOME` and
 `ANDROID_NDK_HOME` set. On Arch: `pacman -S gradle jdk21-openjdk` plus the AUR
 packages `android-sdk-cmdline-tools-latest android-sdk-platform-tools
 android-sdk-build-tools android-platform android-ndk`. `gomobile`/`gobind` are
