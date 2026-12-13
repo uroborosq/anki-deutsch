@@ -64,6 +64,7 @@ internal/
     wiktextract/          #   adapter subpackage: offline SQLite dictionary (kaikki dump, schema 2) -> lexicon.Word; also completions
   flashcard/              # SUBDOMAIN — root: MODEL only
     note.go               #   Note, Field, Deck, DeckName + completeness invariant
+    notetype.go           #   NoteType: the one definition of the app's two-card note type
     anki/                 #   adapter subpackage: card storage via pkg/ankiconnect
     ankidroid/            #   adapter subpackage: card storage in AnkiDroid via a Kotlin bridge
   deckbuilder/             # CORE SUBDOMAIN — root: MODEL only
@@ -82,5 +83,7 @@ Rules of thumb: the entry point lives only under `cmd/`; a subdomain root is pur
 ## Architecture
 
 `Adapter` (`pkg/ankiconnect`) is the low-level AnkiConnect client. All AnkiConnect calls POST a single JSON envelope to one base URL — there are no REST paths. The envelope wraps every request as `{"action": "...", "version": 6, "params": {...}}`. `getRequest` builds this envelope by embedding the caller's params struct anonymously alongside `Version` and `Action`. When adding new operations (e.g. `AddNote`, `FindNotes`), add a method on `Adapter` that defines its params type and delegates to the shared request helper rather than constructing HTTP requests directly. Keep this package free of app domain types — the `flashcard/anki` adapter maps between the domain and these DTOs.
+
+New notes are always of `flashcard.DefaultNoteType()` (`anki-deutsch`: Front, Back, Translation; a forward and a reverse card). It is defined once, in the `flashcard` root; `flashcard/anki` creates it through AnkiConnect and `flashcard/ankidroid` hands it to the Kotlin bridge as JSON — never duplicate the definition in Kotlin.
 
 Each subdomain root defines its own model (`lexicon.Word`, `flashcard.Note`, `deckbuilder.Suggestion`); logic that operates on them sits in subpackages. Testing AnkiConnect interactions requires a running Anki instance with the AnkiConnect add-on, or an `httptest.Server` standing in for `base`.

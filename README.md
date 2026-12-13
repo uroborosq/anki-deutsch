@@ -8,6 +8,8 @@ add-on.
 
 ## Features
 
+- **Two cards per word** — every added word can be reviewed German → Russian and
+  Russian → German.
 - **Add a word** — enter a German word, preview the generated card, confirm, repeat.
   While you type, the offline dictionary suggests spellings with a short Russian
   translation (completions of what you typed, and near-misses like `Shmuck` ->
@@ -31,9 +33,36 @@ add-on.
 
 ## Card format
 
-Note type `Basic` (Front/Back), tags `german`, `auto`. The Back is built top to
-bottom: **Russian translation** (the headline) → word forms → the German gloss
-under a `──` separator.
+Notes use the app's own note type `anki-deutsch` (fields `Front`, `Back`,
+`Translation`), tags `german`, `auto`. The app creates the note type on the first
+add, the same one on the desktop and on Android; there is nothing to configure.
+The Back is built top to bottom: **Russian translation** (the headline) → word
+forms → the German gloss under a `──` separator.
+
+Each note yields two cards:
+
+| Card                 | Question      | Answer          |
+| -------------------- | ------------- | --------------- |
+| `Deutsch → Russisch` | `Front`       | `Back`          |
+| `Russisch → Deutsch` | `Translation` | `Front`, `Back` |
+
+`Translation` holds the Russian translation alone, so the reverse question does
+not give the answer away through the word forms. A word without a Russian
+translation gets only the forward card; fill in `Translation` later and Anki adds
+the reverse card. The editor shows the field, and a card written by hand
+(`Manual`) uses its Back as the reverse question unless you type another.
+
+Things to know:
+
+- **Sync before the second device's first add.** Desktop and Android each create
+  the note type when it is missing. Add a word on one device, sync, and only then
+  add on the other; otherwise the collection ends up with two note types and Anki
+  renames one of them. The app keeps using the one named exactly `anki-deutsch`.
+- **Older notes stay one-way.** Notes created before this (`Простая`, `Basic`,
+  `Basic (anki-deutsch)`) are not converted, and the duplicate check does not see
+  them: a word that exists only as an old note can be added again.
+- A note type named `anki-deutsch` that lacks one of the three fields is never
+  modified; adding fails with `note type "anki-deutsch" lacks field "…"`.
 
 | Part of speech | Front      | Back (top → bottom)                                  |
 | -------------- | ---------- | ---------------------------------------------------- |
@@ -65,7 +94,6 @@ and falling back to the live Wiktionary API if that file is absent.
 | -------- | ------------------------ | -------------------------------------------------------- |
 | `-anki`  | `http://localhost:8765`  | AnkiConnect base URL                                     |
 | `-deck`  | `DEUTSCH`                | Target deck (skips the deck picker when set)            |
-| `-model` | `Простая`                | Anki note type for new cards                            |
 | `-dict`  | `data/de-compact.sqlite` | Offline SQLite dictionary; falls back to the live API if absent |
 
 To force the live source, point `-dict` at nothing:
@@ -191,7 +219,10 @@ download the dictionary. Release APKs of app 0.1.0 still read schema 1, so the
 release workflow keeps copying `de-compact.sqlite.gz` from `dictionary-v1`.
 
 Both modes were exercised on an emulator (Android 12, x86_64, AnkiDroid 2.25.3);
-the app has not been run on a physical device yet.
+the app has not been run on a physical device yet. On that emulator the app
+created the `anki-deutsch` note type, a note with a `Translation` got two cards,
+one without got one, and a deck scan that filled `Back` and `Translation` of the
+latter made AnkiDroid generate its reverse card.
 
 ## Project layout
 
