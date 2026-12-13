@@ -56,6 +56,50 @@ type FieldValue struct {
 	Order int    `json:"order"`
 }
 
+// CardTemplate is one card of a note type in createModel. AnkiConnect names
+// the question side "Front" and the answer side "Back".
+type CardTemplate struct {
+	Name  string `json:"Name"`
+	Front string `json:"Front"`
+	Back  string `json:"Back"`
+}
+
+// CreateModelParams is the payload of the createModel action.
+type CreateModelParams struct {
+	ModelName     string         `json:"modelName"`
+	InOrderFields []string       `json:"inOrderFields"`
+	CSS           string         `json:"css"`
+	IsCloze       bool           `json:"isCloze"`
+	CardTemplates []CardTemplate `json:"cardTemplates"`
+}
+
+// ModelNames returns the names of all note types (action modelNames).
+func (c *Client) ModelNames(ctx context.Context) ([]string, error) {
+	var out []string
+	if err := c.do(ctx, "modelNames", nil, &out); err != nil {
+		return nil, err
+	}
+
+	return out, nil
+}
+
+// ModelFieldNames returns the field names of a note type, in order (action
+// modelFieldNames).
+func (c *Client) ModelFieldNames(ctx context.Context, model string) ([]string, error) {
+	var out []string
+	if err := c.do(ctx, "modelFieldNames", map[string]any{"modelName": model}, &out); err != nil {
+		return nil, err
+	}
+
+	return out, nil
+}
+
+// CreateModel creates a note type (action createModel). It fails when one with
+// that name already exists.
+func (c *Client) CreateModel(ctx context.Context, p CreateModelParams) error {
+	return c.do(ctx, "createModel", p, nil)
+}
+
 // DeckNames returns all deck names (action deckNames).
 func (c *Client) DeckNames(ctx context.Context) ([]string, error) {
 	var out []string

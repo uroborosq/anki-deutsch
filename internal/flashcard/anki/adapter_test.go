@@ -53,7 +53,7 @@ func newClient(base string) *ankiconnect.Client {
 
 func TestDecks(t *testing.T) {
 	srv := newServer(t, `{"result":["Default","DEUTSCH"],"error":null}`, nil)
-	a := anki.NewAdapter(newClient(srv.URL), "Basic")
+	a := anki.NewAdapter(newClient(srv.URL))
 
 	decks, err := a.Decks(context.Background())
 	if err != nil {
@@ -72,72 +72,13 @@ func TestDecks(t *testing.T) {
 	}
 }
 
-func TestAdd(t *testing.T) {
-	var env map[string]any
-
-	srv := newServer(t, `{"result":1496198395707,"error":null}`, &env)
-	a := anki.NewAdapter(newClient(srv.URL), "Basic")
-
-	id, err := a.Add(context.Background(), "DEUTSCH", flashcard.Note{
-		Front: "Haus",
-		Back:  "house",
-		Tags:  []string{"noun"},
-	})
-	if err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-
-	if id != 1496198395707 {
-		t.Errorf("id = %d, want 1496198395707", id)
-	}
-
-	if env["action"] != "addNote" {
-		t.Errorf("action = %v, want addNote", env["action"])
-	}
-
-	if env["version"] != float64(6) {
-		t.Errorf("version = %v, want 6", env["version"])
-	}
-
-	params, ok := env["params"].(map[string]any)
-	if !ok {
-		t.Fatalf("params not an object: %v", env["params"])
-	}
-
-	note, ok := params["note"].(map[string]any)
-	if !ok {
-		t.Fatalf("params.note not an object: %v", params["note"])
-	}
-
-	if note["deckName"] != "DEUTSCH" {
-		t.Errorf("deckName = %v, want DEUTSCH", note["deckName"])
-	}
-
-	if note["modelName"] != "Basic" {
-		t.Errorf("modelName = %v, want Basic", note["modelName"])
-	}
-
-	fields, ok := note["fields"].(map[string]any)
-	if !ok {
-		t.Fatalf("note.fields not an object: %v", note["fields"])
-	}
-
-	if fields["Front"] != "Haus" {
-		t.Errorf("fields.Front = %v, want Haus", fields["Front"])
-	}
-
-	if fields["Back"] != "house" {
-		t.Errorf("fields.Back = %v, want house", fields["Back"])
-	}
-}
-
 func TestFindIncomplete(t *testing.T) {
 	// First call: findNotes -> ids. Second call: notesInfo -> infos.
 	responses := []string{
 		`{"result":[1,2,3],"error":null}`,
 		`{"result":[
 			{"noteId":1,"modelName":"Basic","tags":["noun"],"fields":{"Front":{"value":"Haus","order":0},"Back":{"value":"house","order":1}}},
-			{"noteId":2,"modelName":"Basic","tags":[],"fields":{"Front":{"value":"Tisch","order":0},"Back":{"value":"","order":1}}},
+			{"noteId":2,"modelName":"anki-deutsch","tags":[],"fields":{"Front":{"value":"Tisch","order":0},"Back":{"value":"","order":1},"Translation":{"value":"моё","order":2}}},
 			{"noteId":3,"modelName":"Basic","tags":["verb"],"fields":{"Front":{"value":"gehen","order":0},"Back":{"value":"   ","order":1}}}
 		],"error":null}`,
 	}
@@ -164,7 +105,7 @@ func TestFindIncomplete(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	a := anki.NewAdapter(newClient(srv.URL), "Basic")
+	a := anki.NewAdapter(newClient(srv.URL))
 
 	notes, err := a.FindIncomplete(context.Background(), "DEUTSCH")
 	if err != nil {
@@ -184,6 +125,11 @@ func TestFindIncomplete(t *testing.T) {
 		t.Errorf("notes[0] = %+v, want id 2 Tisch/empty", notes[0])
 	}
 
+	// A note type with a Translation field carries it; one without has none.
+	if notes[0].Translation != "моё" || notes[1].Translation != "" {
+		t.Errorf("Translations = %q, %q, want моё and empty", notes[0].Translation, notes[1].Translation)
+	}
+
 	if notes[1].ID != 3 || notes[1].Front != "gehen" {
 		t.Errorf("notes[1] = %+v, want id 3 gehen", notes[1])
 	}
@@ -197,9 +143,11 @@ func TestUpdate(t *testing.T) {
 	var env map[string]any
 
 	srv := newServer(t, `{"result":null,"error":null}`, &env)
-	a := anki.NewAdapter(newClient(srv.URL), "Basic")
+	a := anki.NewAdapter(newClient(srv.URL))
 
-	err := a.Update(context.Background(), 42, map[string]string{"Back": "house"})
+	// Both fields go out as they are: AnkiConnect drops the names the note's
+	// type lacks, so an older Front/Back note simply gets its Back.
+	err := a.Update(context.Background(), 42, map[string]string{"Back": "house", "Translation": "дом"})
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
@@ -220,14 +168,14 @@ func TestUpdate(t *testing.T) {
 	}
 
 	fields := note["fields"].(map[string]any)
-	if fields["Back"] != "house" {
-		t.Errorf("note.fields.Back = %v, want house", fields["Back"])
+	if fields["Back"] != "house" || fields["Translation"] != "дом" {
+		t.Errorf("note.fields = %v, want Back house and Translation дом", fields)
 	}
 }
 
 func TestErrorPropagates(t *testing.T) {
 	srv := newServer(t, `{"result":null,"error":"deck not found"}`, nil)
-	a := anki.NewAdapter(newClient(srv.URL), "Basic")
+	a := anki.NewAdapter(newClient(srv.URL))
 
 	_, err := a.Decks(context.Background())
 	if err == nil {

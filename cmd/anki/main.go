@@ -6,7 +6,7 @@
 // This is the composition root: it builds the AnkiConnect client, the
 // flashcard/anki and lexicon adapters, the deckbuilder use-case service, and the
 // Bubble Tea program, then runs it. Defaults target the user's setup (DEUTSCH
-// deck, "Простая" note type, offline kaikki dump) so it runs with no flags.
+// deck, offline kaikki dump) so it runs with no flags.
 package main
 
 import (
@@ -26,12 +26,10 @@ import (
 )
 
 // Defaults wire the user's usual setup so the TUI runs with no flags: the
-// DEUTSCH deck, its "Простая" note type, and the offline dictionary produced by
-// cmd/wikt-import. Any can be overridden by the matching flag.
-const (
-	defaultDeck  = "DEUTSCH"
-	defaultModel = "Простая"
-)
+// DEUTSCH deck and the offline dictionary produced by cmd/wikt-import. Either
+// can be overridden by the matching flag. The note type is not configurable:
+// new notes are always of flashcard.DefaultNoteType.
+const defaultDeck = "DEUTSCH"
 
 // defaultDictPath is a var, not a const, so packaged builds can bake in the
 // installed location via -ldflags "-X main.defaultDictPath=..." (the Arch
@@ -41,7 +39,6 @@ var defaultDictPath = "data/de-compact.sqlite"
 func main() {
 	ankiURL := flag.String("anki", "http://localhost:8765", "AnkiConnect base URL")
 	deck := flag.String("deck", defaultDeck, "target deck (skips the deck picker when set)")
-	model := flag.String("model", defaultModel, "Anki note type for new cards")
 	dictPath := flag.String("dict", defaultDictPath, "offline dictionary (SQLite from wikt-import); falls back to the live Wiktionary API when the file is absent")
 
 	flag.Parse()
@@ -49,7 +46,7 @@ func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
 	client := ankiconnect.NewClient(log, *ankiURL)
-	cards := ankiadapter.NewAdapter(client, *model)
+	cards := ankiadapter.NewAdapter(client)
 
 	dict, err := newDictionary(log, *dictPath)
 	if err != nil {

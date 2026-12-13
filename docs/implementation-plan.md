@@ -174,10 +174,19 @@ android/                  # Android-приложение: Kotlin/Compose, Gradle
 Адаптер — подпакет (`anki/`), реализует порт `Cards` (объявлен в `deckbuilder/usecase`,
 §4) через `pkg/ankiconnect`, транслируя модель в DTO:
 
-- `Add` → `addNote`; `Decks` → `deckNames`
+- `Add` → `addNote` с тремя полями (`Front`, `Back`, `Translation`) и типом
+  `flashcard.DefaultNoteType()`; `Decks` → `deckNames`. Определение типа (имя, поля,
+  шаблоны, CSS) живёт в корне `flashcard` (`notetype.go`) в единственном экземпляре —
+  его же получает Android. Перед первым `Add` адаптер проверяет тип: `modelNames`;
+  нет — `createModel`; есть — `modelFieldNames`, и отсутствующее поле даёт ошибку
+  `note type "anki-deutsch" lacks field "…"`. Успех кэшируется на время жизни
+  адаптера, неудача — нет (следующий `Add` проверяет заново).
 - `FindIncomplete` → `findNotes` (`deck:"<name>"`) + `notesInfo`, фильтр по
   `IsComplete`
-- `Update` → `updateNoteFields` (только переданные поля)
+- `FindIncomplete` возвращает и `Translation` (пусто у типов без этого поля).
+- `Update` → `updateNoteFields` (только переданные поля). Поля, которых нет у типа
+  заметки, AnkiConnect отбрасывает сам — так выполняется контракт порта «лишнее поле
+  пропускается» (сканирование предлагает `Translation` и заметкам старых типов).
 
 Второй адаптер — подпакет `ankidroid/`, тот же порт `Cards` поверх AnkiDroid на
 телефоне (§7). Сам объявляет нужный ему интерфейс `Store` (вызовы делает Kotlin
@@ -472,7 +481,7 @@ Back, Quit; дополнения — Prev, Next, Apply с самым широк�
 Composition root — единственное место, где сходятся адаптеры:
 
 - Флаги (с дефолтами под сетап пользователя, чтобы TUI запускался без флагов):
-  `-anki` (`http://localhost:8765`), `-deck` (`DEUTSCH`), `-model` (`Простая`),
+  `-anki` (`http://localhost:8765`), `-deck` (`DEUTSCH`),
   `-dict` (`data/de-compact.sqlite`). Если файла словаря нет — мягкий фолбэк на live
   Wiktionary API (не ошибка), с сообщением в stderr.
   `defaultDictPath` — `var`, а не `const`: пакетная сборка вшивает установленный
