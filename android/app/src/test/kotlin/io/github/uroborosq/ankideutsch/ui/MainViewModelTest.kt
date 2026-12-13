@@ -23,9 +23,9 @@ import org.junit.Before
 import org.junit.Test
 import java.io.IOException
 
-private val obst = Card("das Obst", "фрукты", "german auto")
-private val derSee = Card("der See", "озеро", "german auto")
-private val dieSee = Card("die See", "море", "german auto")
+private val obst = Card("das Obst", "фрукты", translation = "фрукты", tags = "german auto")
+private val derSee = Card("der See", "озеро", translation = "озеро", tags = "german auto")
+private val dieSee = Card("die See", "море", translation = "море", tags = "german auto")
 
 private class FakeCore : Core {
     override var offline = false
@@ -323,7 +323,7 @@ class MainViewModelTest {
         idle()
 
         assertEquals(listOf("Obst"), core.previewed)
-        assertEquals(Screen.Preview("Deutsch", " Obst ", Card("das Obst", "фрукты", "german auto")), screen)
+        assertEquals(Screen.Preview("Deutsch", " Obst ", Card("das Obst", "фрукты", translation = "фрукты", tags = "german auto")), screen)
     }
 
     @Test
@@ -380,7 +380,7 @@ class MainViewModelTest {
         assertTrue((screen as Screen.Preview).busy)
         idle()
 
-        assertEquals(listOf("Deutsch" to Card("das Obst", "фрукты", "german auto")), core.added)
+        assertEquals(listOf("Deutsch" to Card("das Obst", "фрукты", translation = "фрукты", tags = "german auto")), core.added)
         assertEquals(Screen.Input("Deutsch", "", Notice("Added note 1700000000001", isError = false)), screen)
     }
 
@@ -423,10 +423,47 @@ class MainViewModelTest {
         startAtPreview()
 
         vm.edit()
-        assertEquals(Screen.Editor("Deutsch", "Obst", Card("das Obst", "фрукты", "german auto"), manual = false), screen)
-        vm.save("das Obst", "фрукты, плоды")
+        assertEquals(Screen.Editor("Deutsch", "Obst", Card("das Obst", "фрукты", translation = "фрукты", tags = "german auto"), manual = false), screen)
+        vm.save("das Obst", "фрукты, плоды", " плоды ")
 
-        assertEquals(Screen.Preview("Deutsch", "Obst", Card("das Obst", "фрукты, плоды", "german auto")), screen)
+        assertEquals(
+            Screen.Preview("Deutsch", "Obst", Card("das Obst", "фрукты, плоды", translation = "плоды", tags = "german auto")),
+            screen,
+        )
+    }
+
+    @Test
+    fun `save leaves a cleared translation of a dictionary card empty`() {
+        startAtPreview()
+        vm.edit()
+
+        // No reverse card is wanted: nothing is copied in behind the user's back.
+        vm.save("das Obst", "фрукты", "")
+
+        assertEquals(
+            Screen.Preview("Deutsch", "Obst", Card("das Obst", "фрукты", translation = "", tags = "german auto")),
+            screen,
+        )
+    }
+
+    @Test
+    fun `a manual card without a translation uses its back as the reverse question`() {
+        startAtInput("Quatsch")
+        vm.manual()
+
+        vm.save("Quatsch", "ерунда\nчушь", " ")
+
+        assertEquals("ерунда\nчушь", (screen as Screen.Preview).card.translation)
+    }
+
+    @Test
+    fun `a manual card keeps a typed translation`() {
+        startAtInput("Quatsch")
+        vm.manual()
+
+        vm.save("Quatsch", "ерунда\nразг.", "ерунда")
+
+        assertEquals("ерунда", (screen as Screen.Preview).card.translation)
     }
 
     @Test
@@ -434,7 +471,7 @@ class MainViewModelTest {
         startAtPreview()
         vm.edit()
 
-        vm.save("  ", "x")
+        vm.save("  ", "x", "x")
 
         assertTrue(screen is Screen.Editor)
     }
@@ -446,7 +483,7 @@ class MainViewModelTest {
 
         assertTrue(vm.back())
 
-        assertEquals(Screen.Preview("Deutsch", "Obst", Card("das Obst", "фрукты", "german auto")), screen)
+        assertEquals(Screen.Preview("Deutsch", "Obst", Card("das Obst", "фрукты", translation = "фрукты", tags = "german auto")), screen)
     }
 
     @Test
@@ -456,7 +493,7 @@ class MainViewModelTest {
         vm.manual()
 
         assertEquals(
-            Screen.Editor("Deutsch", " Quatsch ", Card("Quatsch", "", "german manual"), manual = true),
+            Screen.Editor("Deutsch", " Quatsch ", Card("Quatsch", "", translation = "", tags = "german manual"), manual = true),
             screen,
         )
         assertTrue(core.previewed.isEmpty())
@@ -485,12 +522,12 @@ class MainViewModelTest {
     fun `a saved manual card is added with the manual tags`() {
         startAtInput("Quatsch")
         vm.manual()
-        vm.save("Quatsch", "ерунда")
+        vm.save("Quatsch", "ерунда", "")
 
         vm.add()
         idle()
 
-        assertEquals(listOf("Deutsch" to Card("Quatsch", "ерунда", "german manual")), core.added)
+        assertEquals(listOf("Deutsch" to Card("Quatsch", "ерунда", translation = "ерунда", tags = "german manual")), core.added)
     }
 
     @Test
@@ -694,7 +731,7 @@ class MainViewModelTest {
 
         vm.editVariant(1)
         assertEquals(Screen.Editor("Deutsch", "See", dieSee, manual = false, variantIndex = 1), screen)
-        vm.save("die See", "море, морская стихия")
+        vm.save("die See", "море, морская стихия", "море")
 
         val edited = listOf(
             Variant(derSee, preselected = true, properName = false),

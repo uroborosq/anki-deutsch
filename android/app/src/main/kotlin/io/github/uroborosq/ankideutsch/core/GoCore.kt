@@ -31,7 +31,12 @@ class GoCore(bridge: AnkiDroidBridge, dictPath: String) : Core {
         return List(variants.len().toInt()) { i ->
             val v = variants.get(i.toLong())
             Variant(
-                card = Card(front = v.note.front, back = v.note.back, tags = v.note.tags),
+                card = Card(
+                    front = v.note.front,
+                    back = v.note.back,
+                    translation = v.note.translation,
+                    tags = v.note.tags,
+                ),
                 preselected = v.preselected,
                 properName = v.properName,
             )
@@ -50,6 +55,7 @@ class GoCore(bridge: AnkiDroidBridge, dictPath: String) : Core {
         val note = Note()
         note.front = card.front
         note.back = card.back
+        note.translation = card.translation
         note.tags = card.tags
 
         return app.add(deck, note)

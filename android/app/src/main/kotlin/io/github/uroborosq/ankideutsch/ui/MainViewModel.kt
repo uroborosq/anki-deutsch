@@ -192,7 +192,7 @@ class MainViewModel(private val io: CoroutineDispatcher = Dispatchers.IO) : View
         val front = s.word.trim()
         if (front.isEmpty()) return
 
-        _screen.value = Screen.Editor(s.deck, s.word, Card(front, back = "", tags = MANUAL_TAGS), manual = true)
+        _screen.value = Screen.Editor(s.deck, s.word, Card(front, back = "", translation = "", tags = MANUAL_TAGS), manual = true)
     }
 
     fun edit() {
@@ -209,11 +209,17 @@ class MainViewModel(private val io: CoroutineDispatcher = Dispatchers.IO) : View
         _screen.value = Screen.Editor(s.deck, s.word, variant.card, manual = false, variantIndex = index)
     }
 
-    fun save(front: String, back: String) {
+    /**
+     * A hand-written Back is the translation itself, so on a manual card it
+     * doubles as the reverse question unless a different [translation] was
+     * typed. A dictionary card left without one stays without a reverse card.
+     */
+    fun save(front: String, back: String, translation: String) {
         val s = _screen.value as? Screen.Editor ?: return
         if (front.isBlank()) return
 
-        val card = s.card.copy(front = front.trim(), back = back)
+        val reverse = translation.trim().ifEmpty { if (s.manual) back else "" }
+        val card = s.card.copy(front = front.trim(), back = back, translation = reverse)
         val variants = variantsInEdit
         _screen.value = if (s.variantIndex != null && variants != null) {
             val edited = variants.variants.mapIndexed { i, v -> if (i == s.variantIndex) v.copy(card = card) else v }

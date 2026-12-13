@@ -1,7 +1,11 @@
 package io.github.uroborosq.ankideutsch.core
 
-/** A card as shown to and edited by the user. [tags] is space-separated. */
-data class Card(val front: String, val back: String, val tags: String)
+/**
+ * A card as shown to and edited by the user. [translation] is the question of
+ * the reverse (Russian to German) card; when it is empty the note gets no
+ * reverse card. [tags] is space-separated.
+ */
+data class Card(val front: String, val back: String, val translation: String, val tags: String)
 
 /**
  * One card a looked-up word can produce (der See / die See). [preselected]

@@ -267,6 +267,9 @@ private fun CardView(card: NoteCard) {
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             Text(card.back.ifEmpty { "(empty)" }, style = MaterialTheme.typography.bodyLarge)
             Spacer(Modifier.height(12.dp))
+            // The question of the reverse card; a dash when there will be none.
+            Text("Reverse: " + card.translation.ifEmpty { "—" }, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(12.dp))
             Text(
                 card.tags,
                 style = MaterialTheme.typography.labelMedium,
@@ -349,6 +352,7 @@ private fun VariantsScreen(screen: Screen.Variants, actions: MainViewModel) {
 private fun EditorScreen(screen: Screen.Editor, actions: MainViewModel) {
     var front by rememberSaveable(screen.card) { mutableStateOf(screen.card.front) }
     var back by rememberSaveable(screen.card) { mutableStateOf(screen.card.back) }
+    var translation by rememberSaveable(screen.card) { mutableStateOf(screen.card.translation) }
     val backFocus = remember { FocusRequester() }
 
     // A manual card already has its Front: start typing the translation.
@@ -358,7 +362,7 @@ private fun EditorScreen(screen: Screen.Editor, actions: MainViewModel) {
         title = if (screen.manual) "Manual card" else "Edit card",
         subtitle = screen.deck,
         buttons = {
-            Button(onClick = { actions.save(front, back) }, enabled = front.isNotBlank()) { Text("Save") }
+            Button(onClick = { actions.save(front, back, translation) }, enabled = front.isNotBlank()) { Text("Save") }
             OutlinedButton(onClick = { actions.back() }) { Text("Cancel") }
         },
     ) {
@@ -377,6 +381,14 @@ private fun EditorScreen(screen: Screen.Editor, actions: MainViewModel) {
             onValueChange = { back = it },
             label = { Text("Back") },
             modifier = Modifier.fillMaxWidth().weight(1f).focusRequester(backFocus),
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = translation,
+            onValueChange = { translation = it },
+            label = { Text("Translation") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
